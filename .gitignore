@@ -7,3 +7,6 @@ tools.json
 __pycache__/
 .venv/
 .pytest_cache/
+
+# Wrangler's local state (site/wrangler.toml)
+.wrangler/
