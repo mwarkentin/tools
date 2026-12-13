@@ -1,15 +1,13 @@
 name: Deploy site to Workers
 
 # The live site served as static assets by the tools-site Worker
-# (site/wrangler.toml) instead of GitHub Pages. It builds _site/ exactly as
-# pages.yml does and runs `wrangler deploy`, on the same pushes.
+# (site/wrangler.toml). It builds _site/ with build.sh and runs
+# `wrangler deploy`.
 #
 # It runs once the CLOUDFLARE_ACCOUNT_ID repository variable is set, along
 # with the CLOUDFLARE_API_TOKEN secret (both by mwarkentin/infra, tools.tf).
 # The Worker has no workers.dev address: it answers only through its route on
-# tools.michaelwarkentin.com, also made in infra. pages.yml keeps deploying
-# the same build for a week or two after the move, so moving back is one DNS
-# change. See site/README.md.
+# tools.michaelwarkentin.com, also made in infra. See site/README.md.
 
 on:
   push:
