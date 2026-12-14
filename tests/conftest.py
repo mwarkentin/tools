@@ -1,4 +1,4 @@
-"""Shared fixtures: build the site once, then serve it like GitHub Pages does."""
+"""Shared fixtures: build the site once, then serve it the way the Worker does."""
 
 from __future__ import annotations
 
@@ -28,8 +28,8 @@ def site_dir(tmp_path_factory) -> Path:
     return out
 
 
-class PagesHandler(http.server.SimpleHTTPRequestHandler):
-    """Serves /foo from foo.html, as GitHub Pages does, without request logs."""
+class SiteHandler(http.server.SimpleHTTPRequestHandler):
+    """Serves /foo from foo.html, as the Worker does, without request logs."""
 
     def translate_path(self, path: str) -> str:
         fs_path = super().translate_path(path)
@@ -43,7 +43,7 @@ class PagesHandler(http.server.SimpleHTTPRequestHandler):
 
 @pytest.fixture(scope="session")
 def site_url(site_dir):
-    handler = functools.partial(PagesHandler, directory=str(site_dir))
+    handler = functools.partial(SiteHandler, directory=str(site_dir))
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()

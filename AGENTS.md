@@ -2,8 +2,7 @@
 
 This repo is the source of [tools.michaelwarkentin.com](https://tools.michaelwarkentin.com):
 small single-file HTML tools, published on every push to `main` to a
-Cloudflare Worker with only static assets (`site/`, see `site/README.md`),
-and to GitHub Pages as the fallback while the site moves.
+Cloudflare Worker with only static assets (`site/`, see `site/README.md`).
 
 ## Layout
 
