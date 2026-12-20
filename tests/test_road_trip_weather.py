@@ -1,0 +1,216 @@
+"""Drives road-trip-weather.html against stand-ins for the services it calls."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+import pytest
+from playwright.sync_api import Page, expect
+
+NOW = "2026-12-20T14:00:00Z"  # Sunday, 9 AM in Toronto
+SNOW_ENDS = datetime(2026, 12, 20, 20, tzinfo=timezone.utc).timestamp()  # 3 PM
+CORS = {"access-control-allow-origin": "*"}
+
+TORONTO = "43.7064,-79.3986,America/Toronto,0,Toronto"
+KINGSTON = "44.2298,-76.4810,America/Toronto,60,Kingston"
+MONTREAL = "45.5088,-73.5878,America/Toronto,0,Montréal"
+
+PLACES = {
+    "Bradford, ON": ("Bradford", 44.1168, -79.5663, "Ontario"),
+    "Saint Hyacinthe, QC": ("Saint-Hyacinthe", 45.6308, -72.957, "Quebec"),
+}
+
+
+def route_reply(url: str) -> dict:
+    """A straight line through the stops, taking three hours between each pair."""
+    stops = [[float(n) for n in point.split(",")] for point in urlsplit(url).path.split("/")[-1].split(";")]
+    line, legs = [stops[0]], []
+    for (lon1, lat1), (lon2, lat2) in zip(stops, stops[1:]):
+        line += [[lon1 + (lon2 - lon1) * i / 60, lat1 + (lat2 - lat1) * i / 60] for i in range(1, 61)]
+        annotation = {"duration": [180] * 60, "distance": [4500] * 60}
+        legs.append({"duration": 10800, "distance": 270000, "annotation": annotation})
+    total = {"duration": 10800 * len(legs), "distance": 270000 * len(legs)}
+    geometry = {"type": "LineString", "coordinates": line}
+    return {"code": "Ok", "routes": [{**total, "legs": legs, "geometry": geometry}]}
+
+
+def forecast_reply(url: str) -> list[dict]:
+    """Snow everywhere until 3 PM Toronto time, then clear."""
+    query = parse_qs(urlsplit(url).query)
+    first, last = (datetime.fromisoformat(query[key][0]).replace(tzinfo=timezone.utc) for key in ("start_date", "end_date"))
+    hours = int((last - first) / timedelta(hours=1)) + 24
+    times = [int(first.timestamp()) + 5 * 3600 + 3600 * i for i in range(hours)]
+    snowing = [time <= SNOW_ENDS for time in times]
+    hourly = {
+        "time": times,
+        "temperature_2m": [-4] * hours,
+        "apparent_temperature": [-10] * hours,
+        "precipitation_probability": [80 if snow else 0 for snow in snowing],
+        "precipitation": [0.5 if snow else 0 for snow in snowing],
+        "snowfall": [0.4 if snow else 0 for snow in snowing],
+        "weather_code": [73 if snow else 0 for snow in snowing],
+        "wind_gusts_10m": [20] * hours,
+        "visibility": [20000] * hours,
+        "is_day": [1] * hours,
+    }
+    return [{"timezone": "America/Toronto", "hourly": hourly} for _ in query["latitude"][0].split(",")]
+
+
+def search_reply(url: str) -> dict:
+    place = PLACES.get(parse_qs(urlsplit(url).query)["name"][0])
+    if not place:
+        return {}
+    name, lat, lon, region = place
+    return {"results": [{"name": name, "latitude": lat, "longitude": lon, "admin1": region, "country": "Canada", "timezone": "America/Toronto"}]}
+
+
+@pytest.fixture
+def requests(page: Page, site_url) -> list[str]:
+    """Answers the page's calls and lists the hosts it asked. Nothing leaves the machine."""
+    asked: list[str] = []
+    replies = {
+        "router.project-osrm.org": route_reply,
+        "routing.openstreetmap.de": route_reply,
+        "api.open-meteo.com": forecast_reply,
+        "geocoding-api.open-meteo.com": search_reply,
+    }
+
+    def handle(route):
+        url = route.request.url
+        if url.startswith(site_url):
+            return route.continue_()
+        host = urlsplit(url).hostname
+        asked.append(host)
+        if host not in replies:
+            return route.abort()  # the map, which the rest of the page works without
+        return route.fulfill(json=replies[host](url), headers=CORS)
+
+    page.route("**/*", handle)
+    page.clock.set_fixed_time(NOW)
+    return asked
+
+
+def trip(*stops: str, units: str = "metric", pace: str = "1") -> str:
+    """The page's path for a saved trip."""
+    return "/road-trip-weather#" + urlencode([("s", stop) for stop in stops] + [("pace", pace), ("units", units)])
+
+
+def test_opening_the_page_calls_nothing(page: Page, site_url, requests):
+    page.goto(f"{site_url}/road-trip-weather", wait_until="networkidle")
+    expect(page.locator("#stop-0")).to_have_value("Toronto")
+    expect(page.locator("#results")).to_be_hidden()
+    assert requests == []
+
+
+def test_typed_places_are_looked_up_when_checking(page: Page, site_url, requests):
+    page.goto(f"{site_url}/road-trip-weather")
+    page.select_option("#units", "metric")
+    page.fill("#stop-0", "Bradford, ON")
+    page.fill("#stop-1", "St Hyacinthe, QC")  # only found as "Saint"
+    page.click("#check")
+
+    expect(page.locator("#headline")).to_have_text("Light snow the whole way")
+    expect(page.locator("#stop-0")).to_have_value("Bradford")
+    expect(page.locator("#stop-1")).to_have_value("Saint-Hyacinthe")
+    expect(page.locator("#facts")).to_have_text(
+        "Leave Sun, Dec 20 at 9:00 AM and arrive at 12:00 PM. 270 km, 3 h. −4° along the way."
+    )
+    expect(page.locator("#itinerary li").first).to_contain_text("Light snow, 0.4 cm/h, 80% chance")
+
+
+def test_picking_a_suggestion(page: Page, site_url, requests):
+    page.goto(f"{site_url}/road-trip-weather")
+    page.fill("#stop-0", "Bradford, ON")
+    expect(page.locator("#list-0 li")).to_have_text("BradfordOntario, Canada")
+    page.press("#stop-0", "Enter")
+    expect(page.locator("#stop-0")).to_have_value("Bradford")
+    expect(page.locator("#list-0")).to_be_hidden()
+
+
+def test_suggests_a_better_departure_without_fetching_again(page: Page, site_url, requests):
+    page.goto(site_url + trip(TORONTO, MONTREAL))
+    expect(page.locator("#headline")).to_have_text("Light snow the whole way")
+    expect(page.locator("#better")).to_have_text("Leave at 3:00 PM instead for a much easier drive")
+    fetched = requests.count("api.open-meteo.com")
+    page.click("#better")
+
+    expect(page.locator("#depart")).to_have_value("2026-12-20T15:00")
+    expect(page.locator("#headline")).to_have_text("Light snow near Toronto around 3:00 PM")
+    page.locator('#grid .col[aria-label^="Leave Sun, Dec 20, 5 PM"]').click()
+    expect(page.locator("#headline")).to_have_text("Nothing in the forecast to slow you down")
+    assert requests.count("api.open-meteo.com") == fetched
+
+
+def test_link_restores_stops_breaks_pace_and_units(page: Page, site_url, requests):
+    page.goto(site_url + trip(TORONTO, KINGSTON, MONTREAL, units="imperial", pace="1.5"))
+
+    # Six hours of driving, half as long again, plus an hour in Kingston.
+    expect(page.locator("#facts")).to_contain_text("arrive at 7:00 PM. 336 mi, 10 h including stops. 25° along")
+    kingston = page.locator("#itinerary li", has=page.locator(".major", has_text="Kingston"))
+    expect(kingston).to_contain_text("1:30 PM")
+    expect(kingston).to_contain_text("Stop for 1 h")
+    assert "Kingston" in page.url and "t=" in page.url
+
+
+def test_second_routing_server_is_used_when_the_first_fails(page: Page, site_url, requests):
+    page.route("https://router.project-osrm.org/**", lambda route: route.abort())
+    page.goto(site_url + trip(TORONTO, MONTREAL))
+    expect(page.locator("#headline")).to_have_text("Light snow the whole way")
+    assert "routing.openstreetmap.de" in requests
+
+
+def test_says_when_a_service_cannot_be_reached(page: Page, site_url, requests):
+    page.route("https://api.open-meteo.com/**", lambda route: route.abort())
+    page.goto(site_url + trip(TORONTO, MONTREAL))
+    expect(page.locator("#status")).to_contain_text("Couldn't reach the weather service")
+    expect(page.locator("#check")).to_be_enabled()
+
+
+def test_retries_the_forecast_once(page: Page, site_url, requests):
+    failures = iter([True])
+    page.route("https://api.open-meteo.com/**", lambda route: route.abort() if next(failures, False) else route.fallback())
+    page.goto(site_url + trip(TORONTO, MONTREAL))
+    expect(page.locator("#headline")).to_have_text("Light snow the whole way")
+
+
+def test_map_library_matches_its_integrity_hash(page: Page, site_url, requests):
+    """Loads the real file from jsDelivr: a wrong hash would only hide the map."""
+    page.route("https://cdn.jsdelivr.net/**", lambda route: route.continue_())
+    page.goto(site_url + trip(TORONTO, MONTREAL))
+    page.wait_for_function("window.maplibregl")
+
+
+def test_says_when_a_place_is_unknown(page: Page, site_url, requests):
+    page.goto(f"{site_url}/road-trip-weather")
+    page.fill("#stop-1", "Nowhereville")
+    page.click("#check")
+    expect(page.locator("#status")).to_contain_text("Couldn't find “Nowhereville”")
+
+
+def test_results_fit_a_phone(page: Page, site_url, requests):
+    page.set_viewport_size({"width": 375, "height": 740})
+    page.goto(site_url + trip(TORONTO, KINGSTON, MONTREAL))
+    expect(page.locator("#itinerary li").first).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth") <= 375
+
+
+def test_starts_from_the_device_location(page: Page, site_url, requests):
+    page.context.grant_permissions(["geolocation"])
+    page.context.set_geolocation({"latitude": 44.114, "longitude": -79.562})
+    page.goto(site_url + trip(KINGSTON, MONTREAL))
+    expect(page.locator("#headline")).to_contain_text("snow")
+    page.click("#locate")
+
+    # Newmarket is bigger, but Bradford is where this is.
+    expect(page.locator("#stop-0")).to_have_value("Bradford")
+    expect(page.locator("#itinerary li").first).to_contain_text("Bradford")
+    assert "Bradford" in page.url
+
+
+def test_says_when_location_is_blocked(page: Page, site_url, requests):
+    page.context.clear_permissions()
+    page.goto(f"{site_url}/road-trip-weather")
+    page.click("#locate")
+    expect(page.locator("#status")).to_contain_text("Location is blocked for this page")
+    expect(page.locator("#locate")).to_be_enabled()
