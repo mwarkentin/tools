@@ -46,6 +46,10 @@ jobs:
           node-version: 22
       - name: Build site
         run: uv run --locked --no-dev ./build.sh
+      # README.md links tools by their live addresses, where a new one isn't
+      # yet, so make those links stay on the preview.
+      - name: Keep links on the preview
+        run: sed -i 's#<a href="https://tools\.michaelwarkentin\.com/#<a href="/#g' _site/index.html _site/colophon.html
 
       # Cleanup shares this job's group, so a pull request closing cancels
       # this job while it runs. One that starts after it closed would make the
