@@ -193,3 +193,24 @@ def test_results_fit_a_phone(page: Page, site_url, requests):
     page.goto(site_url + trip(TORONTO, KINGSTON, MONTREAL))
     expect(page.locator("#itinerary li").first).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth") <= 375
+
+
+def test_starts_from_the_device_location(page: Page, site_url, requests):
+    page.context.grant_permissions(["geolocation"])
+    page.context.set_geolocation({"latitude": 44.114, "longitude": -79.562})
+    page.goto(site_url + trip(KINGSTON, MONTREAL))
+    expect(page.locator("#headline")).to_contain_text("snow")
+    page.click("#locate")
+
+    # Newmarket is bigger, but Bradford is where this is.
+    expect(page.locator("#stop-0")).to_have_value("Bradford")
+    expect(page.locator("#itinerary li").first).to_contain_text("Bradford")
+    assert "Bradford" in page.url
+
+
+def test_says_when_location_is_blocked(page: Page, site_url, requests):
+    page.context.clear_permissions()
+    page.goto(f"{site_url}/road-trip-weather")
+    page.click("#locate")
+    expect(page.locator("#status")).to_contain_text("Location is blocked for this page")
+    expect(page.locator("#locate")).to_be_enabled()
