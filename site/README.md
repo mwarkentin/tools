@@ -36,9 +36,10 @@ the build copies to the site's root:
 - `manifest.webmanifest` names the app and lists its icons. The home page
   and colophon link to it, with the icons, from `HOME_SCREEN` in
   `scripts/common.py`.
-- `icon.svg`, `icon-192.png` and `icon-512.png` are a white wrench on the
-  site's link blue. `icon-maskable-512.png` keeps the wrench inside the part
-  Android doesn't crop.
+- `icon.svg`, `icon-192.png` and `icon-512.png` are a white map pin with a
+  yellow sun behind it, for a place and its weather, on the site's link blue.
+  `icon-maskable-512.png` keeps the drawing inside the part Android doesn't
+  crop.
 - `apple-touch-icon.png` and `favicon.ico` sit at the root because iOS and
   browsers look for them there on any page, so tools get the icon without
   linking it.

@@ -5,7 +5,7 @@
 #     "pillow",
 # ]
 # ///
-"""Draw the site's icons in static/ from the wrench in WRENCH below.
+"""Draw the site's icons in static/ from the map pin and sun in DRAWING below.
 
 Run it after changing the drawing or colours, and commit what it writes:
 
@@ -24,27 +24,25 @@ from PIL import Image
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
 BLUE = "#0a5bc4"  # the site's link colour
+SUN = "#ffc91f"  # Road trip weather's road sign
 
-# An open-ended wrench on a 100-unit square, pointing up and to the right:
-# a handle with a hole, and a round head with a slot cut into it.
-WRENCH = f"""<g transform="rotate(45 50 50)">
-  <rect x="43" y="38" width="14" height="50" rx="7" fill="#fff"/>
-  <circle cx="50" cy="28" r="18" fill="#fff"/>
-  <rect x="43" y="6" width="14" height="22" fill="{BLUE}"/>
-  <circle cx="50" cy="28" r="7" fill="{BLUE}"/>
-  <circle cx="50" cy="80" r="3.5" fill="{BLUE}"/>
-</g>"""
+# A map pin with the sun behind it, for a place and its weather: a white
+# teardrop with a hole, and Road trip weather's sign yellow peeking out
+# above its right shoulder.
+DRAWING = f"""<circle cx="70" cy="30" r="16" fill="{SUN}"/>
+<path d="M50 88 C40 74 26 62 26 44 A24 24 0 1 1 74 44 C74 62 60 74 50 88 Z" fill="#fff"/>
+<circle cx="50" cy="44" r="9" fill="{BLUE}"/>"""
 
 
 def svg(corner: float = 22, scale: float = 1) -> str:
-    """The icon: the wrench on a blue square, with rounded corners unless corner is 0.
+    """The icon: the drawing on a blue square, with rounded corners unless corner is 0.
 
-    scale shrinks the wrench toward the middle, for icons that get cropped.
+    scale shrinks the drawing toward the middle, for icons that get cropped.
     """
-    wrench = WRENCH if scale == 1 else f'<g transform="translate(50 50) scale({scale}) translate(-50 -50)">{WRENCH}</g>'
+    drawing = DRAWING if scale == 1 else f'<g transform="translate(50 50) scale({scale}) translate(-50 -50)">{DRAWING}</g>'
     return (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
-        f'<rect width="100" height="100" rx="{corner}" fill="{BLUE}"/>{wrench}</svg>\n'
+        f'<rect width="100" height="100" rx="{corner}" fill="{BLUE}"/>{drawing}</svg>\n'
     )
 
 
@@ -58,7 +56,7 @@ def main() -> None:
     (STATIC / "icon-192.png").write_bytes(png(rounded, 192))
     (STATIC / "icon-512.png").write_bytes(png(rounded, 512))
     # Android crops maskable icons to its own shape, keeping only the middle
-    # 80%, so this one fills the square and keeps the wrench inside that.
+    # 80%, so this one fills the square and keeps the drawing inside that.
     (STATIC / "icon-maskable-512.png").write_bytes(png(svg(corner=0, scale=0.72), 512))
     # iOS rounds the corners itself and fills transparent ones with black.
     (STATIC / "apple-touch-icon.png").write_bytes(png(svg(corner=0, scale=0.85), 180))
