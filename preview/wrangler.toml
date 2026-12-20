@@ -1,0 +1,21 @@
+# Pull request previews: each pull request's own copy of the site, served as
+# static assets by a Worker Preview of this Worker at
+# https://pr-<number>-tools-preview.mwarkentin.workers.dev. The Preview
+# workflow (.github/workflows/preview.yml) builds _site/, then runs
+# `wrangler preview` here. See "Previews" in site/README.md.
+#
+# This Worker is never deployed to production: the live site is tools-site
+# (site/wrangler.toml), so no pull request's preview can become the live
+# site. It needs nothing in mwarkentin/infra: `wrangler preview` makes it on
+# first use, like games-preview and colourio-preview.
+name = "tools-preview"
+compatibility_date = "2026-10-01"
+
+# The same asset rules as the live site.
+[assets]
+directory = "../_site"
+html_handling = "auto-trailing-slash"
+
+# Previews take nothing from the top level but the assets and compatibility
+# date, and there's nothing else to set.
+[previews]

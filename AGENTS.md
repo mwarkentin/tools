@@ -26,6 +26,9 @@ Cloudflare Worker with only static assets (`site/`, see `site/README.md`).
 - `build.sh` and `scripts/`: assemble the site in `_site/` (never committed).
   The build also generates `index.html`, `colophon.html`, `sitemap.xml` and
   `tools.json`, so don't create those by hand.
+- `preview/`: the Worker that serves each pull request's preview of the site.
+  The Preview workflow comments with its link; see Previews in
+  `site/README.md`.
 - `tests/`: pytest with Playwright.
 
 ## Rules for every tool
