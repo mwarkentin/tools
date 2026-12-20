@@ -114,7 +114,7 @@ def test_typed_places_are_looked_up_when_checking(page: Page, site_url, requests
     expect(page.locator("#stop-0")).to_have_value("Bradford")
     expect(page.locator("#stop-1")).to_have_value("Saint-Hyacinthe")
     expect(page.locator("#facts")).to_have_text(
-        "Leave Sun, Dec 20 at 9:00 AM and arrive at 12:00 PM. 270 km, 3 h. −4° to −4° along the way."
+        "Leave Sun, Dec 20 at 9:00 AM and arrive at 12:00 PM. 270 km, 3 h. −4° along the way."
     )
     expect(page.locator("#itinerary li").first).to_contain_text("Light snow, 0.4 cm/h, 80% chance")
 
@@ -146,7 +146,7 @@ def test_link_restores_stops_breaks_pace_and_units(page: Page, site_url, request
     page.goto(site_url + trip(TORONTO, KINGSTON, MONTREAL, units="imperial", pace="1.5"))
 
     # Six hours of driving, half as long again, plus an hour in Kingston.
-    expect(page.locator("#facts")).to_contain_text("arrive at 7:00 PM. 336 mi, 10 h including stops. 25° to 25°")
+    expect(page.locator("#facts")).to_contain_text("arrive at 7:00 PM. 336 mi, 10 h including stops. 25° along")
     kingston = page.locator("#itinerary li", has=page.locator(".major", has_text="Kingston"))
     expect(kingston).to_contain_text("1:30 PM")
     expect(kingston).to_contain_text("Stop for 1 h")
@@ -165,6 +165,20 @@ def test_says_when_a_service_cannot_be_reached(page: Page, site_url, requests):
     page.goto(site_url + trip(TORONTO, MONTREAL))
     expect(page.locator("#status")).to_contain_text("Couldn't reach the weather service")
     expect(page.locator("#check")).to_be_enabled()
+
+
+def test_retries_the_forecast_once(page: Page, site_url, requests):
+    failures = iter([True])
+    page.route("https://api.open-meteo.com/**", lambda route: route.abort() if next(failures, False) else route.fallback())
+    page.goto(site_url + trip(TORONTO, MONTREAL))
+    expect(page.locator("#headline")).to_have_text("Light snow the whole way")
+
+
+def test_map_library_matches_its_integrity_hash(page: Page, site_url, requests):
+    """Loads the real file from jsDelivr: a wrong hash would only hide the map."""
+    page.route("https://cdn.jsdelivr.net/**", lambda route: route.continue_())
+    page.goto(site_url + trip(TORONTO, MONTREAL))
+    page.wait_for_function("window.maplibregl")
 
 
 def test_says_when_a_place_is_unknown(page: Page, site_url, requests):

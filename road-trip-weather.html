@@ -273,7 +273,7 @@ const STORAGE_KEY = 'road-trip-weather';
 const HERE_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const ROUTERS = ['https://router.project-osrm.org', 'https://routing.openstreetmap.de/routed-car'];
 const FORECAST_FIELDS = 'temperature_2m,apparent_temperature,precipitation_probability,precipitation,snowfall,weather_code,wind_gusts_10m,visibility,is_day';
-const MAP_LIBRARY = 'https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl';
+const MAP_LIBRARY = 'https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.1/dist/maplibre-gl';
 const MAP_STYLES = 'https://tiles.openfreemap.org/styles/';
 
 // A stop is { name, lat, lon, zone, rest }: rest is minutes spent there, and
@@ -348,13 +348,17 @@ function nearestTown(lat, lon) {
 
 // ---- Services ----
 
-async function fetchJson(url, service) {
+// These are free services that sometimes stall, so give up after 12 seconds and try once more.
+async function fetchJson(url, service, attempts = 2) {
+  const retry = () => fetchJson(url, service, attempts - 1);
   let response;
   try {
-    response = await fetch(url);
+    response = await fetch(url, { signal: AbortSignal.timeout(12000) });
   } catch {
+    if (attempts > 1) return retry();
     throw new Error(`Couldn't reach the ${service} service. Check your connection, or whether something is blocking it, and try again.`);
   }
+  if (response.status >= 500 && attempts > 1) return retry();
   const body = await response.json().catch(() => null);
   if (response.ok && body) return body;
   if (['NoRoute', 'NoSegment'].includes(body?.code)) throw new Error('There is no road route between those places.');
@@ -384,7 +388,7 @@ async function searchPlaces(text) {
 async function fetchRoute() {
   const points = stops.map(({ lat, lon }) => `${lon.toFixed(5)},${lat.toFixed(5)}`).join(';');
   const path = `/route/v1/driving/${points}?overview=full&geometries=geojson&annotations=duration,distance`;
-  const data = await fetchJson(ROUTERS[0] + path, 'routing').catch(() => fetchJson(ROUTERS[1] + path, 'routing'));
+  const data = await fetchJson(ROUTERS[0] + path, 'routing', 1).catch(() => fetchJson(ROUTERS[1] + path, 'routing'));
   const found = data.routes[0];
 
   // Seconds and km from the start at each point of the line. Annotations leave
@@ -572,6 +576,7 @@ function headline({ points, worst }) {
 function drawVerdict(plan) {
   const [first, last] = [plan.points[0], plan.points.at(-1)];
   const temperatures = plan.points.map(({ weather }) => weather.temperature);
+  const [coldest, warmest] = [Math.min(...temperatures), Math.max(...temperatures)].map(degrees);
   const arrivalDay = day(last.at, last.zone) === day(first.at, first.zone) ? '' : `${day(last.at, last.zone)} `;
   $('headline').textContent = headline(plan);
   $('headline-icon').setAttribute('href', `#${iconFor(plan.worst)}`);
@@ -579,7 +584,7 @@ function drawVerdict(plan) {
   $('facts').textContent = [
     `Leave ${day(first.at, first.zone)} at ${clock(first.at, first.zone)} and arrive ${arrivalDay}at ${clock(last.at, last.zone)}`,
     `${distance(route.km)}, ${duration(tripSeconds())}${restBefore(stops.length - 2) ? ' including stops' : ''}`,
-    `${degrees(Math.min(...temperatures))} to ${degrees(Math.max(...temperatures))} along the way`,
+    `${coldest === warmest ? coldest : `${coldest} to ${warmest}`} along the way`,
   ].map((sentence) => `${sentence.replace(/\.$/, '')}.`).join(' ');
 }
 
@@ -672,11 +677,11 @@ let mapLibrary = null;
 let mapPlan = null;
 let mapRoute = null;
 
-// MapLibre is 800 KB and UMD only, so it loads with the first result instead of with the page.
+// MapLibre is about 1 MB and UMD only, so it loads with the first result instead of with the page.
 function loadMapLibrary() {
   mapLibrary ??= new Promise((resolve, reject) => {
-    const styles = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: `${MAP_LIBRARY}.css`, crossOrigin: 'anonymous', integrity: 'sha384-MinO0mNliZ3vwppuPOUnGa+iq619pfMhLVUXfC4LHwSCvF9H+6P/KO4Q7qBOYV5V' });
-    const script = Object.assign(document.createElement('script'), { src: `${MAP_LIBRARY}.js`, crossOrigin: 'anonymous', integrity: 'sha384-SYKAG6cglRMN0RVvhNeBY0r3FYKNOJtznwA0v7B5Vp9tr31xAHsZC0DqkQ/pZDmj', onload: resolve, onerror: reject });
+    const styles = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: `${MAP_LIBRARY}.css`, crossOrigin: 'anonymous', integrity: 'sha384-uTttxo/aOKbdE5RlD/SPzSDoDmNvGlUYPjONi2MN/b7c9HPSvW07OIuyP7uL6jxK' });
+    const script = Object.assign(document.createElement('script'), { src: `${MAP_LIBRARY}.js`, crossOrigin: 'anonymous', integrity: 'sha384-nXMl9YiLoSG5KBPTFgvxVuIqQQcqIvo0bFrvoEaGJC6r7IibIzF1S36Zbf/sKBtL', onload: resolve, onerror: reject });
     document.head.append(styles, script);
   });
   return mapLibrary;
@@ -837,7 +842,10 @@ function update() {
 
 function showSelectedColumn() {
   const column = $('grid').querySelector('[aria-pressed="true"]');
-  if (column) $('grid').scrollLeft = column.offsetLeft - $('grid').offsetLeft - $('grid').clientWidth / 3;
+  if (!column) return;
+  const left = column.offsetLeft - $('grid').offsetLeft;
+  const visible = left + column.offsetWidth < $('grid').clientWidth;
+  $('grid').scrollLeft = visible ? 0 : left - $('grid').clientWidth / 3;
 }
 
 // ---- Saved state: #s=lat,lon,zone,rest,name&s=…&t=time&pace=…&units=… ----
