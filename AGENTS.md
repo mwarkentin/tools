@@ -20,6 +20,9 @@ Cloudflare Worker with only static assets (`site/`, see `site/README.md`).
 - `analytics.js`: page views through Counterscale, which the build inlines
   into every page's `<head>`, the home page and colophon included. See
   Security.
+- `static/`: the site's icons and home screen manifest, copied to the site's
+  root. `scripts/draw_icons.py` draws the icons; see Home screen in
+  `site/README.md`.
 - `python/`: single-file Python scripts, published at `/python/<name>.py`.
 - `macos/`: small macOS utilities, as Swift source plus an install script,
   published at `/macos/<name>`. See macOS utilities.

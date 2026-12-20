@@ -27,6 +27,26 @@ games.michaelwarkentin.com did.
 until mwarkentin/infra (`tools.tf`) sets the `CLOUDFLARE_ACCOUNT_ID`
 variable and the `CLOUDFLARE_API_TOKEN` secret.
 
+## Home screen
+
+The home page can be added to a phone's home screen as **Tools**, where it
+opens without the browser's address bar. The files are in `static/`, which
+the build copies to the site's root:
+
+- `manifest.webmanifest` names the app and lists its icons. The home page
+  and colophon link to it, with the icons, from `HOME_SCREEN` in
+  `scripts/common.py`.
+- `icon.svg`, `icon-192.png` and `icon-512.png` are a white wrench on the
+  site's link blue. `icon-maskable-512.png` keeps the wrench inside the part
+  Android doesn't crop.
+- `apple-touch-icon.png` and `favicon.ico` sit at the root because iOS and
+  browsers look for them there on any page, so tools get the icon without
+  linking it.
+
+To change the icon, edit `scripts/draw_icons.py` and run
+`uv run scripts/draw_icons.py`, then commit the files it writes. There's no
+service worker, so the site still needs a connection.
+
 ## Previews
 
 Every pull request gets its own copy of the site at

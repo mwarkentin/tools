@@ -93,6 +93,18 @@ def format_date(value: datetime) -> str:
     return f"{value:%b} {value.day}, {value.year}"
 
 
+# Icons and the manifest for the home page and colophon, so they can be added
+# to a phone's home screen. The files are in static/ (see Home screen in
+# site/README.md). Tools get the favicon and iOS icon without these tags,
+# since browsers look for /favicon.ico and /apple-touch-icon.png themselves.
+HOME_SCREEN = """<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Tools">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141414" media="(prefers-color-scheme: dark)">"""
+
 PAGE_CSS = """
 :root {
   color-scheme: light dark;
@@ -183,6 +195,7 @@ def render_page(
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">{meta}
 <title>{html.escape(title)}</title>
+{HOME_SCREEN}
 <style>{PAGE_CSS}{extra_css}</style>
 </head>
 <body>

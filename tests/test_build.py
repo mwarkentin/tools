@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
+import json
 import xml.etree.ElementTree as ET
 
 import build_index
 from build_colophon import format_message
 from build_sitemap import NAMESPACE, build_sitemap
-from common import BASE_URL, GENERATED_PAGES, extract_meta_description, inject_analytics, tool_files
+from common import BASE_URL, GENERATED_PAGES, ROOT, extract_meta_description, inject_analytics, tool_files
 from gather_links import extract_urls
-from publish_tools import inject_footer, inject_telemetry
+from publish_tools import STATIC, STATIC_FILES, inject_footer, inject_telemetry
 
 
 def test_extract_urls_trims_punctuation_and_duplicates():
@@ -153,7 +154,8 @@ def test_build_sitemap_lists_tools_and_generated_pages():
 
 def test_site_contains_only_publishable_files(site_dir):
     published = {path.relative_to(site_dir).as_posix() for path in site_dir.rglob("*") if path.is_file()}
-    expected = {*tool_files(), "index.html", "colophon.html", "footer.js", "tools.json", "sitemap.xml", "robots.txt"}
+    static = {path.name for pattern in STATIC_FILES for path in (ROOT / STATIC).glob(pattern)}
+    expected = {*tool_files(), *static, "index.html", "colophon.html", "footer.js", "tools.json", "sitemap.xml", "robots.txt"}
     assert expected <= published
     leftovers = {
         name for name in published - expected if not name.startswith(("python/", "macos/"))
@@ -166,3 +168,30 @@ def test_every_tool_gets_footer_and_colophon_entry(site_dir):
     for filename in tool_files():
         assert 'src="/footer.js?v=' in (site_dir / filename).read_text("utf-8")
         assert f'id="{filename}"' in colophon
+
+
+def png_size(path) -> tuple[int, int]:
+    """A PNG's width and height, from its header."""
+    data = path.read_bytes()[:24]
+    assert data[:8] == b"\x89PNG\r\n\x1a\n", f"{path.name} isn't a PNG"
+    return int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+
+
+def test_home_screen_files_are_published_at_the_root(site_dir):
+    manifest = json.loads((site_dir / "manifest.webmanifest").read_text("utf-8"))
+    assert manifest["start_url"] == "/"
+    for icon in manifest["icons"]:
+        path = site_dir / icon["src"].lstrip("/")
+        assert path.exists(), f"{icon['src']} is in the manifest but not on the site"
+        if icon["type"] == "image/png":
+            width, height = png_size(path)
+            assert icon["sizes"] == f"{width}x{height}"
+    assert png_size(site_dir / "apple-touch-icon.png") == (180, 180)
+    assert (site_dir / "favicon.ico").read_bytes()[:4] == b"\x00\x00\x01\x00"
+
+
+def test_generated_pages_link_the_icons_and_manifest(site_dir):
+    for page in GENERATED_PAGES:
+        text = (site_dir / page).read_text("utf-8")
+        for href in ("/manifest.webmanifest", "/icon.svg", "/apple-touch-icon.png"):
+            assert f'href="{href}"' in text, f"{page} doesn't link {href}"
