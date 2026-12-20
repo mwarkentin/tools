@@ -142,6 +142,14 @@ These send CORS headers, so a tool can call them with `fetch()`:
 - Bluesky: `public.api.bsky.app/xrpc/...`
 - iNaturalist: `api.inaturalist.org/v1/...`
 - OSV.dev: `api.osv.dev/v1/query`
+- Open-Meteo, for weather and town search, with no key:
+  `api.open-meteo.com/v1/forecast` and
+  `geocoding-api.open-meteo.com/v1/search` (10,000 calls a day,
+  non-commercial; a tip jar is fine, ads and subscriptions aren't)
+- OSRM, for driving routes: `router.project-osrm.org` and
+  `routing.openstreetmap.de/routed-car` (community servers: one request a
+  second at most)
+- OpenFreeMap, for MapLibre map styles: `tiles.openfreemap.org/styles/...`
 - Wikipedia: `en.wikipedia.org/w/api.php?origin=*&...` and
   `en.wikipedia.org/api/rest_v1/...`
 
