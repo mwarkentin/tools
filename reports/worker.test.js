@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { afterEach, test } from 'node:test';
 
-import worker, { SITES, answer, conditionReport, decodePolyline, eventReport, refresh } from './worker.js';
+import worker, { SITES, answer, conditionReport, decodePolyline, eventReport, refresh, simplify } from './worker.js';
 
 const NOW = 1797775200; // 2026-12-20T14:00:00Z
 
@@ -31,7 +31,7 @@ function encode(points) {
 }
 
 // Near Fredericton, New Brunswick, and near Kingston, Ontario.
-const FREDERICTON = [[-66.70, 45.95], [-66.65, 45.96], [-66.60, 45.97]];
+const FREDERICTON = [[-66.70, 45.95], [-66.65, 45.97], [-66.60, 45.96]];
 const KINGSTON = [[-76.55, 44.25], [-76.50, 44.26], [-76.45, 44.27]];
 
 function kv(initial = {}) {
@@ -73,6 +73,18 @@ test('decodes Google encoded polylines as lon, lat pairs', () => {
   assert.deepEqual(decodePolyline(encode(FREDERICTON)), FREDERICTON);
 });
 
+test('drops the points a road does not need, keeping its bends', () => {
+  // A straight kilometre drawn every 10 m, then a bend.
+  const straight = Array.from({ length: 101 }, (_, i) => [-76.5 + i * 0.000125, 44.26]);
+  const line = [...straight, [-76.4875, 44.27]];
+  assert.deepEqual(simplify(line), [straight[0], straight[100], [-76.4875, 44.27]]);
+  // Points within 20 m of the line are dropped, ones further off kept.
+  assert.equal(simplify([[-76.5, 44.26], [-76.495, 44.26015], [-76.49, 44.26]]).length, 2, '17 m off');
+  assert.equal(simplify([[-76.5, 44.26], [-76.495, 44.2603], [-76.49, 44.26]]).length, 3, '33 m off');
+  const report = conditionReport({ Condition: ['Snow packed'], EncodedPolyline: [encode(line)], LastUpdated: NOW });
+  assert.equal(report.geometry.coordinates.length, 3);
+});
+
 test('reads New Brunswick style winter roads', () => {
   const report = conditionReport({
     Id: 16, LocationDescription: 'From Regent Street to Fredericton City Limit',
@@ -96,6 +108,8 @@ test("reads Ontario's road conditions, and several lines as one", () => {
   });
   assert.equal(report.level, 2);
   assert.equal(report.text, 'Snow packed, ice covered, poor visibility, drifting snow');
+  const mixed = conditionReport({ Condition: ['Bare and wet road', 'Partly snow covered', 'Snow covered'], EncodedPolyline: [encode(KINGSTON)] });
+  assert.equal(mixed.text, 'Snow covered, partly snow covered, bare and wet road', 'worst first');
   assert.equal(report.geometry.type, 'MultiLineString');
   assert.equal(conditionReport({ Condition: ['Bare and dry road'], EncodedPolyline: '' }), null, 'no line, nothing to match');
   assert.equal(conditionReport({ Condition: ['No Data'], EncodedPolyline: encode(KINGSTON) }), null);
@@ -111,6 +125,16 @@ test('reads events in force now, closures worst', () => {
   assert.equal(eventReport({ ...base, EventType: 'accidentsAndIncidents', IsFullClosure: false, Severity: 'Major' }, NOW).level, 2);
   assert.equal(eventReport({ ...base, EncodedPolyline: encode(KINGSTON) }, NOW).geometry.type, 'LineString');
   assert.equal(eventReport({ ...base, StartDate: NOW + 3600 }, NOW), null, 'planned for later');
+
+  // Ontario marks scheduled ramp work a full closure for the whole project.
+  const nightly = eventReport({ ...base, Description: 'Nightly Construction on HWY 400 Southbound On-ramp at DUNLOP STREET, Barrie. All lanes closed.', EventType: 'roadwork', IsFullClosure: true }, NOW);
+  assert.deepEqual([nightly.level, nightly.closed], [1, false]);
+  const ramp = eventReport({ ...base, Description: 'Closure on HWY 401 Eastbound Off-ramp at Exit 615.', EventType: 'closures', IsFullClosure: true }, NOW);
+  assert.deepEqual([ramp.level, ramp.closed], [2, false]);
+  const recurring = eventReport({ ...base, EventType: 'closures', IsFullClosure: true, RecurrenceSchedules: 'Mon-Fri 22:00-05:00' }, NOW);
+  assert.deepEqual([recurring.level, recurring.closed], [1, false]);
+  const road = eventReport({ ...base, Description: 'Closure on Barnes St Both Directions from HWY 661 to the end of the road, Gogama.', EventType: 'closures', IsFullClosure: true }, NOW);
+  assert.deepEqual([road.level, road.closed], [3, true]);
   assert.equal(eventReport({ ...base, PlannedEndDate: NOW - 60 }, NOW), null, 'over');
   assert.equal(eventReport({ ...base, Latitude: null, Longitude: null }, NOW), null, 'nowhere');
 });
