@@ -457,7 +457,8 @@ function readRoute(found) {
   return { ...result, key: routeKey(), samples: sampleRoute(result) };
 }
 
-// Name each suggested route by the two biggest towns it passes that the others don't.
+// Name each suggested route by the biggest town it passes that the others
+// don't in each half of the drive, so the name covers the whole way.
 function nameRoutes(found) {
   const towns = found.map(({ line, distances }) => {
     const passed = new Map();
@@ -472,8 +473,10 @@ function nameRoutes(found) {
   });
   found.forEach((option, i) => {
     const own = [...towns[i].values()].filter(({ name }) => towns.every((passed, j) => j === i || !passed.has(name)));
-    const biggest = own.sort((a, b) => b.size - a.size || a.order - b.order).slice(0, 2).sort((a, b) => a.order - b.order);
-    option.via = biggest.map(({ name }) => name);
+    const half = option.line.length / 2;
+    const biggest = (list) => list.sort((a, b) => b.size - a.size || a.order - b.order)[0];
+    const picks = [biggest(own.filter(({ order }) => order < half)), biggest(own.filter(({ order }) => order >= half))].filter(Boolean);
+    option.via = picks.length ? picks.map(({ name }) => name) : [];
   });
 }
 
