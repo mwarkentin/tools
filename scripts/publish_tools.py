@@ -4,7 +4,8 @@
 Each tool is copied with telemetry.js (Sentry) and analytics.js
 (Counterscale) inlined before its </head>, unless it opts out, and a
 <script> tag for footer.js added before its last </body>. footer.js,
-tools.json, python/*.py and macos/*.swift and *.sh are copied as they are. Anything not listed here
+tools.json, static/'s icons and manifest (to the site's root), python/*.py
+and macos/*.swift and *.sh are copied as they are. Anything not listed here
 (scripts, tests, Markdown, the two scripts' own files) never reaches the
 site.
 
@@ -23,6 +24,10 @@ from common import ROOT, inject_analytics, inline_script, tool_files
 
 FOOTER = "footer.js"
 TELEMETRY = "telemetry.js"
+# The home screen icons and manifest, copied to the site's root as they are.
+# By extension, so static/ can't publish anything else.
+STATIC = "static"
+STATIC_FILES = ("*.svg", "*.png", "*.ico", "*.webmanifest")
 
 
 def current_release(root: Path = ROOT) -> str:
@@ -75,6 +80,10 @@ def publish(site_dir: Path, root: Path = ROOT) -> list[str]:
     tools_json = root / "tools.json"
     if tools_json.exists():
         shutil.copy2(tools_json, site_dir / "tools.json")
+
+    for pattern in STATIC_FILES:
+        for path in sorted((root / STATIC).glob(pattern)):
+            shutil.copy2(path, site_dir / path.name)
 
     for folder, patterns in (("python", ("*.py",)), ("macos", ("*.swift", "*.sh"))):
         files = sorted(path for pattern in patterns for path in (root / folder).glob(pattern))
