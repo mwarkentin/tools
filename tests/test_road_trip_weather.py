@@ -91,9 +91,10 @@ def requests(page: Page, site_url) -> list[str]:
     return asked
 
 
-def trip(*stops: str, units: str = "metric", pace: str = "1") -> str:
-    """The page's path for a saved trip."""
-    return "/road-trip-weather#" + urlencode([("s", stop) for stop in stops] + [("pace", pace), ("units", units)])
+def trip(*stops: str, units: str = "metric", pace: str = "1", breaks: str = "0,30") -> str:
+    """The page's path for a saved trip, with no breaks unless asked."""
+    params = [("s", stop) for stop in stops] + [("pace", pace), ("units", units), ("breaks", breaks)]
+    return "/road-trip-weather#" + urlencode(params)
 
 
 def test_opening_the_page_calls_nothing(page: Page, site_url, requests):
@@ -304,6 +305,21 @@ def test_breaks_every_so_often_without_a_place(page: Page, site_url, requests):
 
 def test_a_stop_with_a_break_restarts_the_count(page: Page, site_url, requests):
     # Three hours to Kingston, an hour there, three more: a break in each half, not two in a row.
-    page.goto(site_url + trip(TORONTO, KINGSTON, MONTREAL) + "&breaks=120,30")
+    page.goto(site_url + trip(TORONTO, KINGSTON, MONTREAL, breaks="120,30"))
     expect(page.locator("#facts")).to_contain_text("8 h including stops")
     expect(page.locator("#itinerary li", has_text="Break for 30 min")).to_have_count(2)
+
+
+def test_breaks_default_to_half_an_hour_every_three_and_a_half(page: Page, site_url, requests):
+    page.goto(f"{site_url}/road-trip-weather")
+    expect(page.locator("#break-every")).to_have_value("210")
+    expect(page.locator("#break-length")).to_have_value("30")
+    expect(page.locator("#break-length")).to_be_enabled()
+
+    # A link from before breaks were kept gets them too: two legs of 4½ hours, a break in each.
+    old_link = "/road-trip-weather#" + urlencode([("s", TORONTO), ("s", KINGSTON), ("s", MONTREAL), ("pace", "1.5")])
+    page.goto("about:blank")
+    page.goto(site_url + old_link)
+    expect(page.locator("#facts")).to_contain_text("11 h including stops")
+    expect(page.locator("#itinerary li", has_text="Break for 30 min")).to_have_count(2)
+    assert "breaks=210%2C30" in page.url

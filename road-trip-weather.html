@@ -224,7 +224,7 @@
               <option value="120">2 h</option>
               <option value="150">2½ h</option>
               <option value="180">3 h</option>
-              <option value="210">3½ h</option>
+              <option value="210" selected>3½ h</option>
               <option value="240">4 h</option>
               <option value="270">4½ h</option>
               <option value="300">5 h</option>
@@ -234,7 +234,7 @@
           </div>
           <div>
             <label for="break-length">For</label>
-            <select id="break-length" disabled>
+            <select id="break-length">
               <option value="10">10 min</option>
               <option value="15">15 min</option>
               <option value="20">20 min</option>
@@ -984,7 +984,7 @@ function save() {
   params.set('t', Math.round(depart));
   params.set('pace', $('pace').value);
   params.set('units', $('units').value);
-  if (Number($('break-every').value)) params.set('breaks', `${$('break-every').value},${$('break-length').value}`);
+  params.set('breaks', `${$('break-every').value},${$('break-length').value}`);
   history.replaceState(null, '', `#${params}`);
   try {
     localStorage.setItem(STORAGE_KEY, String(params));
@@ -1011,7 +1011,8 @@ function restore(text) {
   stops = saved;
   depart = Number(params.get('t')) || 0;
   routeChoice = Math.max(0, Math.floor(Number(params.get('road')))) || 0;
-  const [every = '0', length = '30'] = (params.get('breaks') ?? '').split(',');
+  // A link from before breaks were kept says nothing of them, and gets the usual ones.
+  const [every, length] = (params.get('breaks') ?? '').split(',');
   const values = { pace: params.get('pace'), units: params.get('units'), 'break-every': every, 'break-length': length };
   for (const [id, value] of Object.entries(values)) if ([...$(id).options].some((option) => option.value === value)) $(id).value = value;
   $('break-length').disabled = !Number($('break-every').value);
