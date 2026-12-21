@@ -292,6 +292,10 @@ def test_breaks_every_so_often_without_a_place(page: Page, site_url, requests):
     assert requests.count("api.open-meteo.com") == fetched
     assert "breaks=90%2C45" in page.url
 
+    page.select_option("#break-every", "360")  # six hours: none in a three-hour drive
+    expect(page.locator("#facts")).to_contain_text("270 km, 3 h.")
+    page.select_option("#break-every", "90")
+
     page.reload()
     expect(page.locator("#break-every")).to_have_value("90")
     expect(page.locator("#break-length")).to_have_value("45")
