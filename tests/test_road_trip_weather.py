@@ -448,3 +448,60 @@ def test_says_when_road_reports_cannot_be_had(page: Page, site_url, requests):
     page.goto(site_url + trip(TORONTO, MONTREAL))
     expect(page.locator("#reports-note")).to_contain_text("Couldn't get reports from Québec.")
     expect(page.locator("#headline")).to_have_text("Light snow the whole way")
+
+
+WORKER = "https://roads.test"
+
+
+def with_worker(path: str) -> str:
+    """A trip's path with the road reports Worker pointed at a fake one."""
+    page_path, fragment = path.split("#", 1)
+    return f"{page_path}?reports={WORKER}#{fragment}"
+
+
+def worker_reply(reports=(), sources=(), covered=()) -> dict:
+    return {"reports": list(reports), "sources": list(sources), "covered": list(covered)}
+
+
+ONTARIO = {"name": "Ontario 511", "url": "https://511on.ca", "areas": ["Ontario"]}
+
+
+def test_shows_511_reports_from_the_worker(page: Page, site_url, requests):
+    [kingston] = along(TORONTO, MONTREAL, 20, 20)  # reached at 10 AM
+    closure = {
+        "level": 3, "closed": True, "text": "Highway 401 eastbound closed at Kingston",
+        "since": datetime(2026, 12, 20, 13, 30, tzinfo=timezone.utc).timestamp(),
+        "geometry": {"type": "Point", "coordinates": kingston},
+    }
+    tricky = {"name": "<b>Bad</b>", "url": "javascript:alert(1)", "areas": ["Nowhere"]}
+    asked = fake(page, "roads.test", lambda url: worker_reply([closure], [{"id": "on", "name": "Ontario 511", "ok": True}], [ONTARIO, tricky]))
+    page.goto(site_url + with_worker(trip(TORONTO, MONTREAL)))
+
+    note = page.locator("#reports-note")
+    expect(note).to_contain_text("Reported closed: Highway 401 eastbound closed at Kingston.")
+    expect(note).to_contain_text("Road reports cover only Québec, British Columbia and Ontario so far. Those for Ontario come from Ontario 511.")
+    expect(note.get_by_role("link", name="Ontario 511")).to_have_attribute("href", "https://511on.ca")
+    expect(note).not_to_contain_text("Nowhere")
+    expect(page.locator("#itinerary .report")).to_have_text(["Reported 8:30 AM: Highway 401 eastbound closed at Kingston"])
+    assert asked == [f"{WORKER}/reports?bbox=-79.449,43.656,-73.538,45.559"]
+
+
+def test_says_which_511_sites_could_not_be_had(page: Page, site_url, requests):
+    sources = [{"id": "on", "name": "Ontario 511", "ok": False}]
+    fake(page, "roads.test", lambda url: worker_reply(sources=sources))
+    page.goto(site_url + with_worker(trip(TORONTO, MONTREAL)))
+    expect(page.locator("#reports-note")).to_have_text("Couldn't get reports from Ontario 511. Road reports cover only Québec and British Columbia so far.")
+
+
+def test_keeps_working_when_the_worker_cannot_be_reached(page: Page, site_url, requests):
+    page.route(f"{WORKER}/**", lambda route: route.abort())
+    page.goto(site_url + with_worker(trip(TORONTO, MONTREAL)))
+    expect(page.locator("#reports-note")).to_have_text("Couldn't get reports from the 511 services. Road reports cover only Québec and British Columbia so far.")
+    expect(page.locator("#headline")).to_have_text("Light snow the whole way")
+
+
+def test_asks_no_worker_until_one_is_set(page: Page, site_url, requests):
+    page.goto(site_url + trip(TORONTO, MONTREAL))
+    expect(page.locator("#reports-note")).to_have_text("Road reports cover only Québec and British Columbia so far.")
+    assert "roads.test" not in requests
+    assert not any(host and host.startswith("roads.") for host in requests)

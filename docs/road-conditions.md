@@ -14,7 +14,7 @@ whether a page may read it (CORS).
 - **A page can read some of them directly today:** Québec's winter road
   conditions, British Columbia's DriveBC events, and the official weather
   warnings for all of Canada and all of the US. Together these need no key
-  and no server.
+  and no server, and the page shows them now.
 - **Most of the rest come from one vendor's 511 platform.** It serves New
   Brunswick, Nova Scotia, Newfoundland and Labrador, Ontario, Manitoba,
   Saskatchewan, Alberta, Yukon, Maine, New Hampshire, Vermont and about ten
@@ -144,10 +144,12 @@ The keyed sites need a server between them and the page:
   if the page should fetch one feed rather than several.
 - **By area:** the page asks for the route's bounding box and gets only
   what's in it, with CORS for the tools site.
-- **Where it lives:** the Worker's code would be in this repo, like
-  `site/` and `preview/`, deployed by wrangler. Its domain, secrets and
-  any KV or R2 belong in mwarkentin/infra (`tools.tf`), like the games'
-  leaderboard. AGENTS.md says to ask before adding a proxy.
+- **Where it lives:** `reports/` in this repo, like `site/` and
+  `preview/`, deployed by wrangler from the "Deploy road reports"
+  workflow. Its KV namespace, domain (`roads.michaelwarkentin.com`) and
+  deploy token are in mwarkentin/infra (`tools.tf`), like the games'
+  leaderboard. The 511 keys are the Worker's own secrets, set with
+  `wrangler secret put`.
 
 Each jurisdiction is a few lines of configuration once the adapter exists:
 its base URL and its key. Ones the platform doesn't serve (New York,
@@ -187,10 +189,18 @@ an adapter of their own, and are the least worth the effort.
    its stretch and any warning in force when the drive gets there, the
    map draws reported stretches dashed beside the route, and the verdict
    names closures and warnings.
-2. **A Worker:** the 511 platform, starting with New Brunswick, Nova
-   Scotia, Ontario and New England 511, then the other provinces and
-   states it serves. Needs keys from each site's free developer account,
-   and the infra for the Worker.
+2. **A Worker (built, waiting on keys):** the 511 platform, through
+   `tools-road-reports` (`reports/`, see `reports/README.md`). Every five
+   minutes it fetches each site that has a key, two calls a site, into KV,
+   and answers the page by bounding box in the same shape as Québec's and
+   DriveBC's reports. The page asks it for the route's box, lists and
+   credits the sites it has reports from, and says so when it can't reach
+   it. New Brunswick, Nova Scotia, Ontario and New England 511 come first;
+   Manitoba, Saskatchewan, Alberta, Yukon, Newfoundland and Labrador and the
+   nine states are already a line each in its config. **No site is live
+   yet:** each needs its developer key set as a Worker secret, and the
+   Worker needs its KV namespace and domain from mwarkentin/infra. Until
+   then the page shows only Québec and British Columbia, as before.
 3. **Work zones:** WZDx's keyless feeds through the same Worker, for
    lane closures and construction across most of the US.
 4. **Maybe:** the states on their own systems, one by one, or a
@@ -199,8 +209,17 @@ an adapter of their own, and are the least worth the effort.
 ## Open questions
 
 - **The 511 platform's terms of use:** whether a key may serve a public
-  page through a proxy, and whether they ask for credit. Read each site's
-  terms when signing up for its key.
+  page through a proxy, and whether they ask for credit. None of the four
+  first sites publishes developer terms readable without signing in, so
+  read each site's terms when signing up for its key (`reports/README.md`
+  lists what to look for). The page credits each site by name and link.
+- **The 511 sites' conditions endpoints:** Ontario 511 has
+  `roadconditions` rather than `winterroads`, by its public
+  documentation. Nova Scotia's and New England's documentation isn't
+  public, so theirs are assumed to be `winterroads` until a key shows
+  otherwise. New England 511's Developers link goes to a separate portal
+  (New England Compass), so check its key works with
+  `newengland511.org/api/v2`.
 - **Québec's closures and incidents:** whether Québec 511's events are
   published anywhere open, to go with its winter conditions.
 - **How well matching works:** where a route runs beside a parallel road,

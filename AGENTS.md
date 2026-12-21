@@ -29,6 +29,9 @@ Cloudflare Worker with only static assets (`site/`, see `site/README.md`).
 - `build.sh` and `scripts/`: assemble the site in `_site/` (never committed).
   The build also generates `index.html`, `colophon.html`, `sitemap.xml` and
   `tools.json`, so don't create those by hand.
+- `reports/`: the Worker behind Road trip weather's 511 road reports,
+  which keeps the 511 sites' keys and fetches them on a schedule. See
+  `reports/README.md`.
 - `preview/`: the Worker that serves each pull request's preview of the site.
   The Preview workflow comments with its link; see Previews in
   `site/README.md`.

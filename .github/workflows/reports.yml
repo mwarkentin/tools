@@ -1,0 +1,52 @@
+name: Deploy road reports
+
+# The road reports Worker for Road trip weather (reports/wrangler.toml): it
+# fetches the 511 platform's sites every five minutes into KV and answers the
+# page by bounding box. This runs `wrangler deploy` there on every push to
+# main that changes reports/, and by hand.
+#
+# It runs once mwarkentin/infra (tools.tf) has set the CLOUDFLARE_ACCOUNT_ID
+# and ROAD_REPORTS_KV_ID variables, along with the CLOUDFLARE_API_TOKEN
+# secret. The 511 sites' developer keys aren't here: they're the Worker's own
+# secrets, set once with `wrangler secret put`, and kept across deploys. See
+# reports/README.md.
+
+on:
+  push:
+    branches: [main]
+    paths: ['reports/**', '.github/workflows/reports.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reports
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: vars.CLOUDFLARE_ACCOUNT_ID != '' && vars.ROAD_REPORTS_KV_ID != ''
+    runs-on: ubuntu-latest
+    environment:
+      name: reports
+      url: https://roads.michaelwarkentin.com/reports?bbox=-80,43,-79,44
+    env:
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      ROAD_REPORTS_KV_ID: ${{ vars.ROAD_REPORTS_KV_ID }}
+      WRANGLER_SEND_METRICS: 'false'
+    defaults:
+      run:
+        working-directory: reports
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Test
+        run: node --test worker.test.js
+      - name: Use the KV namespace infra made
+        run: sed -i "s/^id = \"ROAD_REPORTS_KV_ID\"$/id = \"$ROAD_REPORTS_KV_ID\"/" wrangler.toml && grep -q "^id = \"$ROAD_REPORTS_KV_ID\"$" wrangler.toml
+      - name: Deploy
+        run: npx --yes wrangler@4.151.0 deploy --message "$(git log -1 --format='%h %s' | cut -c1-100)"

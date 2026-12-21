@@ -1,0 +1,5 @@
+{
+  "private": true,
+  "type": "module",
+  "description": "Marks worker.js as an ES module for `node --test`. No dependencies: the Worker is one file."
+}

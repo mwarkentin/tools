@@ -10,3 +10,6 @@ __pycache__/
 
 # Wrangler's local state (site/wrangler.toml)
 .wrangler/
+
+# The road reports Worker's local secrets (reports/README.md)
+.dev.vars

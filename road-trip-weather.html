@@ -321,7 +321,7 @@
   <section class="band wrap credits">
     <p class="note">Breaks every so often count hours of driving since the start or since a stop with a break, and skip one that would come less than half an hour before such a stop or the end.</p>
     <p class="note">To go a different way than the one mapped, add a stop on the road you want to take and pick No break, like Edmundston to stay in Canada between Quebec and New Brunswick.</p>
-    <p class="note">This is mostly a weather forecast. Road reports show what's reported now, and only in Québec, from <a href="https://www.donneesquebec.ca/recherche/dataset/condition-routiere-hivernale-du-reseau-routier-mtq">Transports Québec</a> (CC BY 4.0), and British Columbia, from <a href="https://www.drivebc.ca/">DriveBC</a> (Open Government Licence – British Columbia). They're faded more than three hours into the drive, since they'll likely have changed by then. Weather warnings come from <a href="https://weather.gc.ca/">Environment and Climate Change Canada</a> and the US <a href="https://www.weather.gov/">National Weather Service</a>. Elsewhere, no road report doesn't mean a clear road: before you leave, check your provincial or state 511 service for closures and surface conditions. Drive times ignore traffic.</p>
+    <p class="note">This is mostly a weather forecast. Road reports show what's reported now, and only in some places: Québec, from <a href="https://www.donneesquebec.ca/recherche/dataset/condition-routiere-hivernale-du-reseau-routier-mtq">Transports Québec</a> (CC BY 4.0), British Columbia, from <a href="https://www.drivebc.ca/">DriveBC</a> (Open Government Licence – British Columbia), and the other provinces and states named under the verdict, from their own 511 services through this site's server. They're faded more than three hours into the drive, since they'll likely have changed by then. Weather warnings come from <a href="https://weather.gc.ca/">Environment and Climate Change Canada</a> and the US <a href="https://www.weather.gov/">National Weather Service</a>. Elsewhere, no road report doesn't mean a clear road: before you leave, check your provincial or state 511 service for closures and surface conditions. Drive times ignore traffic.</p>
     <p class="note">Dark colours mean 4 mm of rain or 1 cm of snow in an hour, any freezing rain, thunderstorms, gusts of 90 km/h, or visibility under 500 m. Light colours start at 0.1 mm of rain, any snow, gusts of 60 km/h, or visibility under 2 km.</p>
     <p class="note">Your stops go to the services that find the places, route and forecast, and stay in this page's link. Weather and place search by <a href="https://open-meteo.com/">Open-Meteo</a> (CC BY 4.0). Routes by <a href="https://project-osrm.org/">OSRM</a> and <a href="https://routing.openstreetmap.de/about.html">FOSSGIS</a>, data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (<a href="https://www.openstreetmap.org/fixthemap">fix the map</a>). Map by <a href="https://openfreemap.org/">OpenFreeMap</a>. Town names from <a href="https://www.geonames.org/">GeoNames</a> (CC BY 4.0).</p>
   </section>
@@ -569,6 +569,12 @@ const BRITISH_COLUMBIA = [-139.1, 48.2, -114, 60.1];
 const CANADA = [-141.1, 41.6, -52.6, 83.2];
 const US_ZONE = /^(America\/(New_York|Chicago|Denver|Los_Angeles|Phoenix|Anchorage|Juneau|Sitka|Nome|Yakutat|Metlakatla|Adak|Boise|Detroit|Menominee|Indiana\/\w+|Kentucky\/\w+|North_Dakota\/\w+)|Pacific\/Honolulu)$/;
 const QUEBEC_ROADS = 'https://ws.mapserver.transports.gouv.qc.ca/swtq?service=wfs&version=2.0.0&request=getfeature&typename=ms:conditions_routieres&srsname=EPSG:4326&outputformat=geojson';
+// The road reports Worker (reports/ in this repo), which serves the 511
+// platform's provinces and states with its keys. Empty until it's deployed;
+// `?reports=<url>` points the page at another, for tests and previews.
+const REPORTS_URL = '';
+const REPORTS_AREA = [-170, 24, -52, 72]; // the 511 platform's provinces and states, roughly
+const reportsUrl = (new URLSearchParams(location.search).get('reports') || REPORTS_URL).replace(/\/+$/, '');
 let reports = null; // { route, fetched, loading, roads, warnings, failed }
 
 const overlaps = (a, b) => a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
@@ -692,6 +698,15 @@ async function fetchReports(onRoute, places) {
     sources.push(['British Columbia', fetchJson(`https://api.open511.gov.bc.ca/events?format=json&status=ACTIVE&limit=500&bbox=${area}`, 'DriveBC', 1)
       .then(({ events = [] }) => ({ roads: events.map(britishColumbiaReport) }))]);
   }
+  // The 511 platform's sites, through the Worker, for the route's box only.
+  if (reportsUrl && overlaps(box, REPORTS_AREA)) {
+    sources.push(['the 511 services', fetchJson(`${reportsUrl}/reports?bbox=${area}`, 'road report', 1)
+      .then(({ reports: found = [], sources: sites = [], covered = [] }) => ({
+        roads: found,
+        failed: sites.filter(({ ok }) => !ok).map(({ name }) => name),
+        covered: covered.filter(({ url }) => /^https:\/\//.test(url ?? '')),
+      }))]);
+  }
   if (overlaps(box, CANADA)) {
     sources.push(['Environment Canada', fetchJson(`https://api.weather.gc.ca/collections/weather-alerts/items?f=json&limit=1000&bbox=${area}`, 'weather warning', 1)
       .then(({ features = [] }) => ({ warnings: canadianWarnings(features, samples) }))]);
@@ -711,12 +726,14 @@ async function fetchReports(onRoute, places) {
     })).then((lists) => ({ warnings: lists.flat() }))]);
   }
   const results = await Promise.allSettled(sources.map(([, request]) => request));
-  const found = { route: onRoute, fetched: now(), roads: [], warnings: [], failed: [] };
+  const found = { route: onRoute, fetched: now(), roads: [], warnings: [], failed: [], covered: [] };
   results.forEach((result, i) => {
     if (result.status === 'rejected') found.failed.push(sources[i][0]);
     else {
       found.roads.push(...(result.value.roads ?? []));
       found.warnings.push(...(result.value.warnings ?? []));
+      found.failed.push(...(result.value.failed ?? []));
+      found.covered.push(...(result.value.covered ?? []));
     }
   });
   found.roads = found.roads.flatMap((report) => {
@@ -730,12 +747,12 @@ async function fetchReports(onRoute, places) {
 async function loadReports() {
   const onRoute = route;
   if (reports?.route === onRoute && (reports.loading || now() - reports.fetched < 600)) return;
-  reports = { route: onRoute, loading: true, roads: [], warnings: [], failed: [] };
+  reports = { route: onRoute, loading: true, roads: [], warnings: [], failed: [], covered: [] };
   let found;
   try {
     found = await fetchReports(onRoute, forecast.places);
   } catch {
-    found = { route: onRoute, fetched: now(), roads: [], warnings: [], failed: ['the road report services'] };
+    found = { route: onRoute, fetched: now(), roads: [], warnings: [], failed: ['the road report services'], covered: [] };
   }
   if (route !== onRoute) return;
   reports = found;
@@ -925,7 +942,13 @@ function drawReportsNote({ points }) {
   const parts = closures.slice(0, 2).map((text) => `<b>Reported closed: ${escapeHtml(text)}.</b>`);
   if (warnings.size) parts.push(`${[...warnings].map(([name, point], i) => `${escapeHtml(i ? name.toLowerCase() : name)} near ${escapeHtml(place(point))}`).join(', ')}.`);
   if (reports.failed.length) parts.push(`Couldn't get reports from ${escapeHtml(reports.failed.join(' or '))}.`);
-  parts.push('Road reports cover only Québec and British Columbia so far.');
+  const listed = (items) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`);
+  const areas = reports.covered.flatMap(({ areas: names = [] }) => names);
+  parts.push(`Road reports cover only ${escapeHtml(listed(['Québec', 'British Columbia', ...areas]))} so far.`);
+  if (areas.length) {
+    const links = reports.covered.map(({ name, url }) => `<a href="${escapeHtml(url)}">${escapeHtml(name)}</a>`);
+    parts.push(`Those for ${escapeHtml(listed(areas))} come from ${listed(links)}.`);
+  }
   $('reports-note').innerHTML = parts.join(' ');
 }
 

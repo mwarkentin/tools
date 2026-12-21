@@ -1,0 +1,29 @@
+# Road reports from the 511 platform, for Road trip weather: a Worker that
+# keeps each 511 site's developer key as a secret, fetches the sites every
+# five minutes into KV, and answers the page by bounding box. The "Deploy
+# road reports" workflow (.github/workflows/reports.yml) runs `wrangler
+# deploy` here. See reports/README.md.
+#
+# Its address, roads.michaelwarkentin.com, is a custom domain made in
+# mwarkentin/infra (worker_domains.tf), so this file declares no `routes`:
+# wrangler would then own the Worker's domains and drop it.
+name = "tools-road-reports"
+main = "worker.js"
+compatibility_date = "2026-10-01"
+workers_dev = false
+preview_urls = false
+
+# Every five minutes: two calls a site, well inside each site's ten a minute.
+[triggers]
+crons = ["*/5 * * * *"]
+
+# The latest copy of each site's feeds. The namespace is made in
+# mwarkentin/infra (cloudflare.tf), which hands its id to this repo as the
+# ROAD_REPORTS_KV_ID Actions variable; the deploy workflow puts it in place of
+# the placeholder below.
+[[kv_namespaces]]
+binding = "REPORTS"
+id = "ROAD_REPORTS_KV_ID"
+
+[observability]
+enabled = true
