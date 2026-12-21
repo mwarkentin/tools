@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlsplit
 
@@ -91,9 +92,10 @@ def requests(page: Page, site_url) -> list[str]:
     return asked
 
 
-def trip(*stops: str, units: str = "metric", pace: str = "1") -> str:
-    """The page's path for a saved trip."""
-    return "/road-trip-weather#" + urlencode([("s", stop) for stop in stops] + [("pace", pace), ("units", units)])
+def trip(*stops: str, units: str = "metric", pace: str = "1", breaks: str = "0,30") -> str:
+    """The page's path for a saved trip, with no breaks unless asked."""
+    params = [("s", stop) for stop in stops] + [("pace", pace), ("units", units), ("breaks", breaks)]
+    return "/road-trip-weather#" + urlencode(params)
 
 
 def test_opening_the_page_calls_nothing(page: Page, site_url, requests):
@@ -149,7 +151,9 @@ def test_link_restores_stops_breaks_pace_and_units(page: Page, site_url, request
     expect(page.locator("#facts")).to_contain_text("arrive at 7:00 PM. 336 mi, 10 h including stops. 25° along")
     kingston = page.locator("#itinerary li", has=page.locator(".major", has_text="Kingston"))
     expect(kingston).to_contain_text("1:30 PM")
-    expect(kingston).to_contain_text("Stop for 1 h")
+    expect(page.locator("#itinerary li", has=page.locator(".major", has_text="Kingston")).locator("+ li")).to_contain_text(
+        "Stop for 1 hBack on the road at 2:30 PM"
+    )
     assert "Kingston" in page.url and "t=" in page.url
 
 
@@ -285,10 +289,11 @@ def test_breaks_every_so_often_without_a_place(page: Page, site_url, requests):
     page.select_option("#break-every", "90")
     page.select_option("#break-length", "45")
     expect(page.locator("#facts")).to_contain_text("arrive at 12:45 PM. 270 km, 3 h 45 min including breaks.")
-    stop = page.locator("#itinerary li", has_text="Break for 45 min around here")
+    stop = page.locator("#itinerary li.pause")
     expect(stop).to_have_count(1)
-    expect(stop).to_contain_text("10:30 AM")
-    expect(page.locator("#itinerary li").nth(stop.evaluate("li => [...li.parentNode.children].indexOf(li)") + 1)).to_contain_text("11:30 AM")
+    expect(stop).to_have_text(re.compile(r"\s*10:30 AM\s*Break for 45 minBack on the road at 11:15 AM\s*"))
+    expect(stop.locator("xpath=preceding-sibling::li[1]")).to_contain_text("10:30 AM")
+    expect(stop.locator("+ li")).to_contain_text("11:30 AM")
     assert requests.count("api.open-meteo.com") == fetched
     assert "breaks=90%2C45" in page.url
 
@@ -304,6 +309,21 @@ def test_breaks_every_so_often_without_a_place(page: Page, site_url, requests):
 
 def test_a_stop_with_a_break_restarts_the_count(page: Page, site_url, requests):
     # Three hours to Kingston, an hour there, three more: a break in each half, not two in a row.
-    page.goto(site_url + trip(TORONTO, KINGSTON, MONTREAL) + "&breaks=120,30")
+    page.goto(site_url + trip(TORONTO, KINGSTON, MONTREAL, breaks="120,30"))
     expect(page.locator("#facts")).to_contain_text("8 h including stops")
-    expect(page.locator("#itinerary li", has_text="Break for 30 min")).to_have_count(2)
+    expect(page.locator("#itinerary li.pause", has_text="Break for 30 min")).to_have_count(2)
+
+
+def test_breaks_default_to_half_an_hour_every_three_and_a_half(page: Page, site_url, requests):
+    page.goto(f"{site_url}/road-trip-weather")
+    expect(page.locator("#break-every")).to_have_value("210")
+    expect(page.locator("#break-length")).to_have_value("30")
+    expect(page.locator("#break-length")).to_be_enabled()
+
+    # A link from before breaks were kept gets them too: two legs of 4½ hours, a break in each.
+    old_link = "/road-trip-weather#" + urlencode([("s", TORONTO), ("s", KINGSTON), ("s", MONTREAL), ("pace", "1.5")])
+    page.goto("about:blank")
+    page.goto(site_url + old_link)
+    expect(page.locator("#facts")).to_contain_text("11 h including stops")
+    expect(page.locator("#itinerary li.pause", has_text="Break for 30 min")).to_have_count(2)
+    assert "breaks=210%2C30" in page.url

@@ -145,6 +145,12 @@
     min-height: 62px; border-radius: 6px;
   }
   #itinerary li.hit { background: var(--hit); }
+  /* A break is a gap in the road, dotted across. */
+  #itinerary li.pause { min-height: 54px; }
+  #itinerary li.pause time, .pause .place span { color: var(--muted); }
+  .pause .road { margin-block: 3px; background: radial-gradient(circle, var(--muted) 0 1.6px, transparent 2.1px) center top / 6px 8px repeat-y; }
+  #itinerary li:has(+ .pause) .road { border-radius: 0 0 11px 11px; }
+  #itinerary .pause + li .road { border-radius: 11px 11px 0 0; }
   #itinerary time { text-align: right; font-weight: 600; font-size: 0.95rem; line-height: 1.2; white-space: nowrap; }
   #itinerary small { display: block; font-weight: 400; font-size: 13px; color: var(--muted); }
   .road { align-self: stretch; background: linear-gradient(var(--fg), var(--fg)) center / 2px 12px no-repeat, var(--c); }
@@ -179,6 +185,7 @@
   <symbol id="ice" viewBox="0 0 28 28"><path d="M9 4h10l3 4H6ZM7 8v2.500h14V8M9.5 12.500c3 2.5-3 5 0 8.500M18.5 12.500c3 2.5-3 5 0 8.500M4 24.500h20"/></symbol>
   <symbol id="fog" viewBox="0 0 28 28"><path d="M5 8h14M9 12.500h15M4 17h16M8 21.500h14"/></symbol>
   <symbol id="wind" viewBox="0 0 28 28"><path d="M3 11h14a3.5 3.5 0 1 0-3.3-4.700M3 15.500h19a3 3 0 1 1-2.8 4.100M3 20h9a2.5 2.5 0 1 1-2.3 3.5"/></symbol>
+  <symbol id="cup" viewBox="0 0 28 28"><path d="M5 11h14v5a6 6 0 0 1-6 6h-2a6 6 0 0 1-6-6ZM19 12.500h1.500a3 3 0 0 1 0 6H18M10 3.500c-1.200 1.500 1.200 2.500 0 4.500M14.500 3.500c-1.200 1.500 1.200 2.500 0 4.500M4 25h17"/></symbol>
   <symbol id="storm" viewBox="0 0 28 28"><use href="#puff" y="-3"/><path d="M15 16l-4 5h5l-3 5"/></symbol>
 </svg>
 
@@ -224,7 +231,7 @@
               <option value="120">2 h</option>
               <option value="150">2½ h</option>
               <option value="180">3 h</option>
-              <option value="210">3½ h</option>
+              <option value="210" selected>3½ h</option>
               <option value="240">4 h</option>
               <option value="270">4½ h</option>
               <option value="300">5 h</option>
@@ -234,7 +241,7 @@
           </div>
           <div>
             <label for="break-length">For</label>
-            <select id="break-length" disabled>
+            <select id="break-length">
               <option value="10">10 min</option>
               <option value="15">15 min</option>
               <option value="20">20 min</option>
@@ -636,13 +643,16 @@ function planDrive(time) {
   const points = samples.map((sample, i) => {
     const taken = breaks.filter((at) => at < sample.time - 0.01).length;
     const at = time + sample.time * pace() + restBefore(sample.leg) + taken * breakLength();
-    // A break shows on the last point before it, the place it's taken near.
-    const after = breaks.filter((at) => at >= sample.time - 0.01 && !(samples[i + 1]?.time <= at + 0.01)).length;
+    // The breaks between this point and the next, as the times they start.
+    const pauses = breaks.flatMap((b, k) => {
+      if (b < sample.time - 0.01 || samples[i + 1]?.time <= b + 0.01) return [];
+      return [time + b * pace() + restBefore(route.legEnds.findIndex((end) => end > b)) + k * breakLength()];
+    });
     const place = forecast.places[i];
     // Each point stands for the road halfway to its neighbours.
     const start = i ? (samples[i - 1].time + sample.time) / 2 / seconds : 0;
     const end = i < samples.length - 1 ? (sample.time + samples[i + 1].time) / 2 / seconds : 1;
-    return { ...sample, at, after, zone: place.zone, start, end, weather: weatherAt(place, at) };
+    return { ...sample, at, pauses, zone: place.zone, start, end, weather: weatherAt(place, at) };
   });
   if (points.some(({ weather }) => !weather)) return null;
   const trouble = points.reduce((total, { start, end, weather }) => total + (end - start) * [0, 1, 4][weather.level], 0);
@@ -762,25 +772,36 @@ function details(weather) {
   ].filter(Boolean).join(', ');
 }
 
+const shortClock = (time, zone) => clock(time, zone).replace(/\.(?=m|$)/gi, '');
+
+function pauseRow(what, from, seconds, zone) {
+  return `<li class="pause">
+    <time>${escapeHtml(shortClock(from, zone))}</time>
+    <div class="road"></div>
+    <svg class="icon" aria-hidden="true"><use href="#cup"/></svg>
+    <div class="place"><b>${what} for ${duration(seconds)}</b><span>Back on the road at ${escapeHtml(shortClock(from + seconds, zone))}</span></div>
+  </li>`;
+}
+
 function drawItinerary({ points }) {
   $('itinerary').innerHTML = points.map((point, i) => {
-    const { at, after, zone, weather, stop, name, km } = point;
+    const { at, pauses, zone, weather, stop, name, km } = point;
     const previous = points[i - 1] ?? point;
     const notes = [];
     if (day(at, zone) !== day(previous.at, previous.zone)) notes.push(format(at, zone, { weekday: 'short' }));
     if (zoneOffset(at, zone) !== zoneOffset(at, previous.zone)) notes.push(format(at, zone, { hour: 'numeric', timeZoneName: 'short' }).split(/\s/).at(-1));
     const middle = stop > 0 && stop < stops.length - 1;
-    let rest = middle && stops[stop].rest ? `. Stop for ${duration(stops[stop].rest * 60)}` : '';
-    if (after) rest += `. Break for ${duration(after * breakLength())} around here`;
+    const rests = (middle && stops[stop].rest ? pauseRow('Stop', at, stops[stop].rest * 60, zone) : '')
+      + pauses.map((from) => pauseRow('Break', from, breakLength(), zone)).join('');
     const title = name ? `Near ${name}` : `${distance(km)} in`;
     return `<li data-index="${i}" style="--c: ${colour(weather)}">
-      <time>${escapeHtml(clock(at, zone).replace(/\.(?=m|$)/gi, ''))}${notes.length ? `<small>${escapeHtml(notes.join(' '))}</small>` : ''}</time>
+      <time>${escapeHtml(shortClock(at, zone))}${notes.length ? `<small>${escapeHtml(notes.join(' '))}</small>` : ''}</time>
       <div class="road${stop === null ? '' : ' major'}"></div>
       <svg class="icon" aria-hidden="true"><use href="#${iconFor(weather)}"/></svg>
       <div class="place">${stop === null ? `<b>${escapeHtml(title)}</b>` : `<b class="major">${escapeHtml(stops[stop].name)}</b>`}
-        <span>${escapeHtml(details(weather) + rest)}</span></div>
+        <span>${escapeHtml(details(weather))}</span></div>
       <div class="temp">${degrees(weather.temperature)}${Math.abs(weather.feelsLike - weather.temperature) >= 3 ? `<small>feels ${degrees(weather.feelsLike)}</small>` : ''}</div>
-    </li>`;
+    </li>${rests}`;
   }).join('');
 }
 
@@ -822,7 +843,7 @@ async function drawMap(plan) {
   map.on('mouseenter', 'others', () => { map.getCanvas().style.cursor = 'pointer'; });
   map.on('mouseleave', 'others', () => { map.getCanvas().style.cursor = ''; });
   map.on('click', 'points', ({ features }) => {
-    const item = $('itinerary').children[features[0].properties.index];
+    const item = $('itinerary').querySelector(`[data-index="${features[0].properties.index}"]`);
     highlight(item);
     item.scrollIntoView({ block: 'center' });
   });
@@ -984,7 +1005,7 @@ function save() {
   params.set('t', Math.round(depart));
   params.set('pace', $('pace').value);
   params.set('units', $('units').value);
-  if (Number($('break-every').value)) params.set('breaks', `${$('break-every').value},${$('break-length').value}`);
+  params.set('breaks', `${$('break-every').value},${$('break-length').value}`);
   history.replaceState(null, '', `#${params}`);
   try {
     localStorage.setItem(STORAGE_KEY, String(params));
@@ -1011,7 +1032,8 @@ function restore(text) {
   stops = saved;
   depart = Number(params.get('t')) || 0;
   routeChoice = Math.max(0, Math.floor(Number(params.get('road')))) || 0;
-  const [every = '0', length = '30'] = (params.get('breaks') ?? '').split(',');
+  // A link from before breaks were kept says nothing of them, and gets the usual ones.
+  const [every, length] = (params.get('breaks') ?? '').split(',');
   const values = { pace: params.get('pace'), units: params.get('units'), 'break-every': every, 'break-length': length };
   for (const [id, value] of Object.entries(values)) if ([...$(id).options].some((option) => option.value === value)) $(id).value = value;
   $('break-length').disabled = !Number($('break-every').value);
@@ -1198,7 +1220,7 @@ $('better').addEventListener('click', ({ currentTarget }) => {
 });
 
 $('itinerary').addEventListener('click', ({ target }) => {
-  const item = target.closest('li');
+  const item = target.closest('li[data-index]');
   if (!item) return;
   highlight(item);
   const { lat, lon } = route.samples[item.dataset.index];
