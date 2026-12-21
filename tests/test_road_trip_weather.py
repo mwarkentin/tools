@@ -214,3 +214,96 @@ def test_says_when_location_is_blocked(page: Page, site_url, requests):
     page.click("#locate")
     expect(page.locator("#status")).to_contain_text("Location is blocked for this page")
     expect(page.locator("#locate")).to_be_enabled()
+
+
+SAINT_HYACINTHE = "45.6308,-72.9570,America/Toronto,0,Saint-Hyacinthe"
+SAINT_JOHN = "45.2733,-66.0633,America/Moncton,0,Saint John"
+THROUGH_MAINE = [(-72.957, 45.631), (-71.893, 45.400), (-70.250, 45.600), (-68.778, 44.801), (-67.277, 45.191), (-66.063, 45.273)]
+THROUGH_EDMUNDSTON = [(-72.957, 45.631), (-71.177, 46.803), (-69.535, 47.836), (-68.326, 47.373), (-66.643, 45.964), (-66.063, 45.273)]
+
+
+def road(corners: list[tuple[float, float]], hours: float) -> dict:
+    """A route along the given corners, 20 points to each side."""
+    line = [corners[0]] + [
+        (lon1 + (lon2 - lon1) * i / 20, lat1 + (lat2 - lat1) * i / 20)
+        for (lon1, lat1), (lon2, lat2) in zip(corners, corners[1:])
+        for i in range(1, 21)
+    ]
+    steps = len(line) - 1
+    seconds, metres = hours * 3600, hours * 95000
+    annotation = {"duration": [seconds / steps] * steps, "distance": [metres / steps] * steps}
+    legs = [{"duration": seconds, "distance": metres, "annotation": annotation}]
+    return {"duration": seconds, "distance": metres, "legs": legs, "geometry": {"type": "LineString", "coordinates": line}}
+
+
+def test_offers_other_roads_and_keeps_the_one_picked(page: Page, site_url, requests):
+    asked = []
+
+    def two_roads(route):
+        asked.append(route.request.url)
+        reply = {"code": "Ok", "routes": [road(THROUGH_MAINE, 8.5), road(THROUGH_EDMUNDSTON, 9.75)]}
+        route.fulfill(json=reply, headers=CORS)
+
+    page.route("https://router.project-osrm.org/**", two_roads)
+    page.goto(site_url + trip(SAINT_HYACINTHE, SAINT_JOHN))
+    options = page.locator("#route-options button")
+    expect(options).to_have_count(2)
+    assert "alternatives=3" in asked[0]
+    maine, canada = options.nth(0), options.nth(1)
+    expect(maine).to_contain_text("Fastest, 8 h 30 min, 808 km")
+    expect(canada).to_contain_text("9 h 45 min, 926 km")
+    expect(canada).to_contain_text("Via Lévis and Fredericton")
+    expect(maine).not_to_contain_text("Lévis")
+    expect(maine).to_have_attribute("aria-pressed", "true")
+    fetched = requests.count("api.open-meteo.com")
+
+    canada.click()
+    expect(canada).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("#facts")).to_contain_text("926 km, 9 h 45 min")
+    assert requests.count("api.open-meteo.com") == fetched + 1
+    assert len(asked) == 1
+    assert "road=1" in page.url
+
+    page.reload()
+    expect(page.locator("#facts")).to_contain_text("926 km, 9 h 45 min")
+    expect(options.nth(1)).to_have_attribute("aria-pressed", "true")
+
+
+def test_one_road_offers_no_choice(page: Page, site_url, requests):
+    page.goto(site_url + trip(TORONTO, KINGSTON, MONTREAL))
+    expect(page.locator("#headline")).to_be_visible()
+    expect(page.locator("#routes")).to_be_hidden()
+
+
+def test_breaks_every_so_often_without_a_place(page: Page, site_url, requests):
+    page.goto(site_url + trip(TORONTO, MONTREAL))
+    expect(page.locator("#facts")).to_contain_text("arrive at 12:00 PM. 270 km, 3 h.")
+    expect(page.locator("#break-length")).to_be_disabled()
+    fetched = requests.count("api.open-meteo.com")
+
+    # Three hours of driving: a break after an hour and a half, none just before arriving.
+    page.select_option("#break-every", "90")
+    page.select_option("#break-length", "45")
+    expect(page.locator("#facts")).to_contain_text("arrive at 12:45 PM. 270 km, 3 h 45 min including breaks.")
+    stop = page.locator("#itinerary li", has_text="Break for 45 min around here")
+    expect(stop).to_have_count(1)
+    expect(stop).to_contain_text("10:30 AM")
+    expect(page.locator("#itinerary li").nth(stop.evaluate("li => [...li.parentNode.children].indexOf(li)") + 1)).to_contain_text("11:30 AM")
+    assert requests.count("api.open-meteo.com") == fetched
+    assert "breaks=90%2C45" in page.url
+
+    page.select_option("#break-every", "360")  # six hours: none in a three-hour drive
+    expect(page.locator("#facts")).to_contain_text("270 km, 3 h.")
+    page.select_option("#break-every", "90")
+
+    page.reload()
+    expect(page.locator("#break-every")).to_have_value("90")
+    expect(page.locator("#break-length")).to_have_value("45")
+    expect(page.locator("#facts")).to_contain_text("3 h 45 min including breaks")
+
+
+def test_a_stop_with_a_break_restarts_the_count(page: Page, site_url, requests):
+    # Three hours to Kingston, an hour there, three more: a break in each half, not two in a row.
+    page.goto(site_url + trip(TORONTO, KINGSTON, MONTREAL) + "&breaks=120,30")
+    expect(page.locator("#facts")).to_contain_text("8 h including stops")
+    expect(page.locator("#itinerary li", has_text="Break for 30 min")).to_have_count(2)

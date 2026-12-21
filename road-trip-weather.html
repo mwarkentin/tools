@@ -89,7 +89,7 @@
   .options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; align-content: start; }
   .full { grid-column: 1 / -1; }
   .go { height: 50px; border: 0; border-radius: 6px; background: var(--sign-ink); color: #fff; font-weight: 700; font-size: 18px; }
-  .go:disabled { opacity: 0.65; }
+  .go:disabled, form select:disabled { opacity: 0.65; }
   #status { font-weight: 600; }
   #status:empty { display: none; }
   .list {
@@ -106,6 +106,12 @@
   #headline { font-size: clamp(1.5rem, 4.6vw, 2.5rem); line-height: 1.1; text-wrap: balance; }
   #facts { margin-top: 8px; max-width: 62ch; }
   #better { margin-top: 12px; height: auto; min-height: 46px; padding: 8px 14px; text-align: left; }
+  #routes { margin-top: 16px; }
+  #routes h3 { margin: 0 0 6px; font-size: 1rem; }
+  #routes .buttons button { height: auto; min-height: 46px; padding: 6px 12px; text-align: left; line-height: 1.25; }
+  #routes .buttons button[aria-pressed="true"] { background: var(--fg); border-color: var(--fg); color: var(--bg); }
+  #routes small { display: block; font-weight: 400; font-size: 0.875rem; }
+  #routes .note { margin-top: 8px; }
 
   /* Departure grid */
   .grid-row { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); gap: 8px; margin-top: 14px; }
@@ -210,6 +216,33 @@
               <option value="imperial">miles, °F</option>
             </select>
           </div>
+          <div>
+            <label for="break-every">Break every</label>
+            <select id="break-every">
+              <option value="0">No breaks</option>
+              <option value="90">1½ h</option>
+              <option value="120">2 h</option>
+              <option value="150">2½ h</option>
+              <option value="180">3 h</option>
+              <option value="210">3½ h</option>
+              <option value="240">4 h</option>
+              <option value="270">4½ h</option>
+              <option value="300">5 h</option>
+              <option value="330">5½ h</option>
+              <option value="360">6 h</option>
+            </select>
+          </div>
+          <div>
+            <label for="break-length">For</label>
+            <select id="break-length" disabled>
+              <option value="10">10 min</option>
+              <option value="15">15 min</option>
+              <option value="20">20 min</option>
+              <option value="30" selected>30 min</option>
+              <option value="45">45 min</option>
+              <option value="60">1 h</option>
+            </select>
+          </div>
           <button class="go full" id="check">Check the route</button>
           <p id="status" class="full" role="status"></p>
         </div>
@@ -228,6 +261,11 @@
         <h2 id="headline" aria-live="polite"></h2>
         <p id="facts"></p>
         <button type="button" class="plain" id="better" hidden></button>
+        <div id="routes" hidden>
+          <h3>Roads to take</h3>
+          <div class="buttons" id="route-options" role="group" aria-label="Roads to take"></div>
+          <p class="note">For a road that isn't here, add a stop on it and pick No break.</p>
+        </div>
       </div>
     </section>
 
@@ -258,6 +296,8 @@
   </div>
 
   <section class="band wrap credits">
+    <p class="note">Breaks every so often count hours of driving since the start or since a stop with a break, and skip one that would come less than half an hour before such a stop or the end.</p>
+    <p class="note">To go a different way than the one mapped, add a stop on the road you want to take and pick No break, like Edmundston to stay in Canada between Quebec and New Brunswick.</p>
     <p class="note">This is a weather forecast, not a road report. Before you leave, check your provincial or state 511 service for closures and surface conditions, and look for official weather warnings. Drive times ignore traffic.</p>
     <p class="note">Dark colours mean 4 mm of rain or 1 cm of snow in an hour, any freezing rain, thunderstorms, gusts of 90 km/h, or visibility under 500 m. Light colours start at 0.1 mm of rain, any snow, gusts of 60 km/h, or visibility under 2 km.</p>
     <p class="note">Your stops go to the services that find the places, route and forecast, and stay in this page's link. Weather and place search by <a href="https://open-meteo.com/">Open-Meteo</a> (CC BY 4.0). Routes by <a href="https://project-osrm.org/">OSRM</a> and <a href="https://routing.openstreetmap.de/about.html">FOSSGIS</a>, data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (<a href="https://www.openstreetmap.org/fixthemap">fix the map</a>). Map by <a href="https://openfreemap.org/">OpenFreeMap</a>. Town names from <a href="https://www.geonames.org/">GeoNames</a> (CC BY 4.0).</p>
@@ -283,7 +323,9 @@ let stops = [
   { name: 'Montréal', lat: 45.5088, lon: -73.5878, zone: 'America/Toronto', rest: 0 },
 ];
 let depart = 0; // Unix seconds, like every other time here
-let route = null;
+let routes = []; // the router's suggestions, fastest first
+let routeChoice = 0;
+let route = null; // routes[routeChoice]
 let forecast = null;
 
 const escapeHtml = (text) => String(text).replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
@@ -335,14 +377,16 @@ const TOWNS = $('towns').textContent.trim().split(';').map((entry) => ({
 }));
 
 // cityBias is how many km closer each size step counts as, to prefer a city to the village beside it.
-function nearestTown(lat, lon, cityBias = 3) {
+const nearestTown = (lat, lon, cityBias) => nearestPlace(lat, lon, cityBias)?.name ?? null;
+
+function nearestPlace(lat, lon, cityBias = 3) {
   let best = null;
   let bestScore = 45; // km; further than this isn't "near"
   for (const town of TOWNS) {
     if (Math.abs(town.lat - lat) > 0.5 || Math.abs(town.lon - lon) > 1) continue;
     const km = 111.2 * Math.hypot(town.lat - lat, (town.lon - lon) * Math.cos((lat * Math.PI) / 180));
     const score = km - town.size * cityBias;
-    if (score < bestScore) [best, bestScore] = [town.name, score];
+    if (score < bestScore) [best, bestScore] = [town, score];
   }
   return best;
 }
@@ -386,12 +430,18 @@ async function searchPlaces(text) {
   }));
 }
 
-async function fetchRoute() {
+// The router only suggests other roads for a trip with no stops between, so
+// with stops there's one route, and a stop is how to pick a road.
+async function fetchRoutes() {
   const points = stops.map(({ lat, lon }) => `${lon.toFixed(5)},${lat.toFixed(5)}`).join(';');
-  const path = `/route/v1/driving/${points}?overview=full&geometries=geojson&annotations=duration,distance`;
+  const path = `/route/v1/driving/${points}?overview=full&geometries=geojson&annotations=duration,distance&alternatives=${stops.length === 2 ? 3 : 'false'}`;
   const data = await fetchJson(ROUTERS[0] + path, 'routing', 1).catch(() => fetchJson(ROUTERS[1] + path, 'routing'));
-  const found = data.routes[0];
+  const found = data.routes.map(readRoute);
+  nameRoutes(found);
+  return found;
+}
 
+function readRoute(found) {
   // Seconds and km from the start at each point of the line. Annotations leave
   // out time lost at turns, so stretch each leg to the total reported for it.
   const times = [0];
@@ -409,6 +459,29 @@ async function fetchRoute() {
   }
   const result = { line: found.geometry.coordinates, times, distances, legEnds, seconds: found.duration, km: found.distance / 1000 };
   return { ...result, key: routeKey(), samples: sampleRoute(result) };
+}
+
+// Name each suggested route by the biggest town it passes that the others
+// don't in each half of the drive, so the name covers the whole way.
+function nameRoutes(found) {
+  const towns = found.map(({ line, distances }) => {
+    const passed = new Map();
+    let next = 0;
+    line.forEach(([lon, lat], i) => {
+      if (distances[i] < next) return;
+      next = distances[i] + 10;
+      const town = nearestPlace(lat, lon, 1);
+      if (town && !passed.has(town.name)) passed.set(town.name, { ...town, order: i });
+    });
+    return passed;
+  });
+  found.forEach((option, i) => {
+    const own = [...towns[i].values()].filter(({ name }) => towns.every((passed, j) => j === i || !passed.has(name)));
+    const half = option.line.length / 2;
+    const biggest = (list) => list.sort((a, b) => b.size - a.size || a.order - b.order)[0];
+    const picks = [biggest(own.filter(({ order }) => order < half)), biggest(own.filter(({ order }) => order >= half))].filter(Boolean);
+    option.via = picks.length ? picks.map(({ name }) => name) : [];
+  });
 }
 
 const routeKey = () => JSON.stringify(stops.map(({ lat, lon }) => [lat, lon]));
@@ -458,7 +531,7 @@ async function fetchForecast() {
   return {
     from,
     fetched: now(),
-    key: route.key,
+    route,
     places: places.map(({ timezone, hourly }) => ({ zone: timezone, ...hourly })),
     end: Math.min(...places.map(({ hourly }) => hourly.time.at(-1))),
   };
@@ -468,7 +541,29 @@ async function fetchForecast() {
 
 const pace = () => Number($('pace').value);
 const restBefore = (leg) => stops.slice(1, leg + 1).reduce((total, { rest }) => total + rest * 60, 0);
-const tripSeconds = () => route.seconds * pace() + restBefore(stops.length - 2);
+const breakLength = () => (Number($('break-every').value) ? Number($('break-length').value) * 60 : 0);
+const tripSeconds = () => route.seconds * pace() + restBefore(stops.length - 2) + timedBreaks().length * breakLength();
+
+// Where the breaks taken every so often fall, in seconds along the route as
+// mapped: after each stretch of driving since the start or a stop with a
+// break, except within half an hour of the next such stop or the end.
+function timedBreaks() {
+  const every = Number($('break-every').value) * 60;
+  if (!every) return [];
+  const found = [];
+  let since = 0; // seconds driven, at the trip's pace, since the last rest
+  route.legEnds.forEach((end, leg) => {
+    const start = leg ? route.legEnds[leg - 1] : 0;
+    const rests = leg === route.legEnds.length - 1 || stops[leg + 1].rest > 0;
+    let at = start + (every - since) / pace();
+    while (at < end && !(rests && (end - at) * pace() < 1800)) {
+      found.push(at);
+      at += every / pace();
+    }
+    since = rests ? 0 : (end - at) * pace() + every;
+  });
+  return found;
+}
 
 const KINDS = {
   ice: { name: 'Freezing rain', levels: ['', 'Freezing rain'] },
@@ -537,13 +632,17 @@ function iconFor({ kind, code, day: daytime }) {
 // Everything about leaving at a given time, or null if the forecast doesn't reach that far.
 function planDrive(time) {
   const { samples, seconds } = route;
+  const breaks = timedBreaks();
   const points = samples.map((sample, i) => {
-    const at = time + sample.time * pace() + restBefore(sample.leg);
+    const taken = breaks.filter((at) => at < sample.time - 0.01).length;
+    const at = time + sample.time * pace() + restBefore(sample.leg) + taken * breakLength();
+    // A break shows on the last point before it, the place it's taken near.
+    const after = breaks.filter((at) => at >= sample.time - 0.01 && !(samples[i + 1]?.time <= at + 0.01)).length;
     const place = forecast.places[i];
     // Each point stands for the road halfway to its neighbours.
     const start = i ? (samples[i - 1].time + sample.time) / 2 / seconds : 0;
     const end = i < samples.length - 1 ? (sample.time + samples[i + 1].time) / 2 / seconds : 1;
-    return { ...sample, at, zone: place.zone, start, end, weather: weatherAt(place, at) };
+    return { ...sample, at, after, zone: place.zone, start, end, weather: weatherAt(place, at) };
   });
   if (points.some(({ weather }) => !weather)) return null;
   const trouble = points.reduce((total, { start, end, weather }) => total + (end - start) * [0, 1, 4][weather.level], 0);
@@ -584,9 +683,24 @@ function drawVerdict(plan) {
   $('diamond').setAttribute('fill', plan.worst.kind ? '#ffc91f' : '#e9ebe4');
   $('facts').textContent = [
     `Leave ${day(first.at, first.zone)} at ${clock(first.at, first.zone)} and arrive ${arrivalDay}at ${clock(last.at, last.zone)}`,
-    `${distance(route.km)}, ${duration(tripSeconds())}${restBefore(stops.length - 2) ? ' including stops' : ''}`,
+    `${distance(route.km)}, ${duration(tripSeconds())}${restBefore(stops.length - 2) ? ' including stops' : timedBreaks().length ? ' including breaks' : ''}`,
     `${coldest === warmest ? coldest : `${coldest} to ${warmest}`} along the way`,
   ].map((sentence) => `${sentence.replace(/\.$/, '')}.`).join(' ');
+}
+
+function drawRoutes() {
+  $('routes').hidden = routes.length < 2;
+  $('route-options').innerHTML = routes.map((option, i) => {
+    const name = option.via.length ? `Via ${option.via.join(' and ')}` : `Route ${i + 1}`;
+    const facts = `${i ? '' : 'Fastest, '}${duration(option.seconds * pace())}, ${distance(option.km)}`;
+    return `<button type="button" class="plain" data-route="${i}" aria-pressed="${option === route}">${escapeHtml(name)}<small>${facts}</small></button>`;
+  }).join('');
+}
+
+function chooseRoute(index) {
+  if (!routes[index] || routes[index] === route) return;
+  [routeChoice, route, forecast] = [index, routes[index], null];
+  check();
 }
 
 function drawGrid(plan) {
@@ -650,13 +764,14 @@ function details(weather) {
 
 function drawItinerary({ points }) {
   $('itinerary').innerHTML = points.map((point, i) => {
-    const { at, zone, weather, stop, name, km } = point;
+    const { at, after, zone, weather, stop, name, km } = point;
     const previous = points[i - 1] ?? point;
     const notes = [];
     if (day(at, zone) !== day(previous.at, previous.zone)) notes.push(format(at, zone, { weekday: 'short' }));
     if (zoneOffset(at, zone) !== zoneOffset(at, previous.zone)) notes.push(format(at, zone, { hour: 'numeric', timeZoneName: 'short' }).split(/\s/).at(-1));
     const middle = stop > 0 && stop < stops.length - 1;
-    const rest = middle && stops[stop].rest ? `. Stop for ${duration(stops[stop].rest * 60)}` : '';
+    let rest = middle && stops[stop].rest ? `. Stop for ${duration(stops[stop].rest * 60)}` : '';
+    if (after) rest += `. Break for ${duration(after * breakLength())} around here`;
     const title = name ? `Near ${name}` : `${distance(km)} in`;
     return `<li data-index="${i}" style="--c: ${colour(weather)}">
       <time>${escapeHtml(clock(at, zone).replace(/\.(?=m|$)/gi, ''))}${notes.length ? `<small>${escapeHtml(notes.join(' '))}</small>` : ''}</time>
@@ -703,6 +818,9 @@ async function drawMap(plan) {
   }
   map.addControl(new maplibregl.NavigationControl({ showCompass: false }));
   map.on('style.load', paintRoute);
+  map.on('click', 'others', ({ features }) => chooseRoute(features[0].properties.index));
+  map.on('mouseenter', 'others', () => { map.getCanvas().style.cursor = 'pointer'; });
+  map.on('mouseleave', 'others', () => { map.getCanvas().style.cursor = ''; });
   map.on('click', 'points', ({ features }) => {
     const item = $('itinerary').children[features[0].properties.index];
     highlight(item);
@@ -728,15 +846,20 @@ function paintRoute() {
   const points = mapPlan.points.map(({ lat, lon, stop, weather }, index) => ({
     type: 'Feature', properties: { index, colour: resolve(colour(weather)), stop: stop !== null }, geometry: { type: 'Point', coordinates: [lon, lat] },
   }));
+  const others = routes.map((option, index) => ({ type: 'Feature', properties: { index }, geometry: { type: 'LineString', coordinates: option.line } }))
+    .filter((_, index) => routes[index] !== route);
 
   if (map.getSource('route')) {
+    map.getSource('others').setData(collection(others));
     map.getSource('route').setData(collection(pieces));
     map.getSource('points').setData(collection(points));
   } else {
     const outline = resolve('var(--fg)');
     const layout = { 'line-cap': 'round', 'line-join': 'round' };
+    map.addSource('others', { type: 'geojson', data: collection(others) });
     map.addSource('route', { type: 'geojson', data: collection(pieces) });
     map.addSource('points', { type: 'geojson', data: collection(points) });
+    map.addLayer({ id: 'others', type: 'line', source: 'others', layout, paint: { 'line-color': resolve('var(--muted)'), 'line-width': 5, 'line-opacity': 0.7 } });
     map.addLayer({ id: 'outline', type: 'line', source: 'route', layout, paint: { 'line-color': outline, 'line-width': 9 } });
     map.addLayer({ id: 'route', type: 'line', source: 'route', layout, paint: { 'line-color': ['get', 'colour'], 'line-width': 6 } });
     map.addLayer({
@@ -744,11 +867,11 @@ function paintRoute() {
       paint: { 'circle-radius': ['case', ['get', 'stop'], 8, 5.5], 'circle-color': ['get', 'colour'], 'circle-stroke-color': outline, 'circle-stroke-width': ['case', ['get', 'stop'], 3, 1.5] },
     });
   }
-  if (mapRoute === route) return;
-  mapRoute = route;
+  if (mapRoute === routes) return;
+  mapRoute = routes; // keep the view when switching between them
   map.resize();
   const bounds = new maplibregl.LngLatBounds();
-  line.forEach((point) => bounds.extend(point));
+  routes.forEach((option) => option.line.forEach((point) => bounds.extend(point)));
   map.fitBounds(bounds, { padding: 36, animate: false });
 }
 
@@ -773,6 +896,7 @@ function draw() {
   }
   setStatus('');
   drawVerdict(plan);
+  drawRoutes();
   drawGrid(plan);
   drawItinerary(plan);
   drawMap(plan);
@@ -810,9 +934,11 @@ async function check() {
     if (depart > now() + FORECAST_DAYS * 86400) throw new Error(`Forecasts only reach ${FORECAST_DAYS} days ahead. Pick an earlier departure.`);
     if (route?.key !== routeKey()) {
       setStatus('Finding the route…');
-      const found = await fetchRoute();
+      const found = await fetchRoutes();
       if (id !== latestCheck) return;
-      [route, forecast] = [found, null];
+      // A saved trip keeps its road; new stops start from the fastest.
+      routeChoice = routes.length || !found[routeChoice] ? 0 : routeChoice;
+      [routes, route, forecast] = [found, found[routeChoice], null];
     }
     setStatus('Getting the forecast…');
     const found = await fetchForecast();
@@ -835,7 +961,7 @@ async function check() {
 // After changing the time, pace, units or a rest: redraw from the forecast
 // already here, and fetch only when it's old or doesn't cover the drive.
 function update() {
-  if (!forecast || forecast.key !== routeKey()) return;
+  if (!forecast || forecast.route !== route || route.key !== routeKey()) return;
   const covered = depart >= forecast.from && depart < forecast.from + (GRID_HOURS - 1) * HOUR;
   if (covered && now() - forecast.fetched < HOUR / 2) draw();
   else check();
@@ -849,14 +975,16 @@ function showSelectedColumn() {
   $('grid').scrollLeft = visible ? 0 : left - $('grid').clientWidth / 3;
 }
 
-// ---- Saved state: #s=lat,lon,zone,rest,name&s=…&t=time&pace=…&units=… ----
+// ---- Saved state: #s=lat,lon,zone,rest,name&s=…&road=…&t=time&pace=…&units=…&breaks=every,length ----
 
 function save() {
   const params = new URLSearchParams();
   for (const { lat, lon, zone, rest, name } of stops) params.append('s', [lat.toFixed(4), lon.toFixed(4), zone, rest, name].join(','));
+  if (routeChoice) params.set('road', routeChoice);
   params.set('t', Math.round(depart));
   params.set('pace', $('pace').value);
   params.set('units', $('units').value);
+  if (Number($('break-every').value)) params.set('breaks', `${$('break-every').value},${$('break-length').value}`);
   history.replaceState(null, '', `#${params}`);
   try {
     localStorage.setItem(STORAGE_KEY, String(params));
@@ -882,7 +1010,11 @@ function restore(text) {
   if (saved.length < 2 || !saved.every(valid)) return false;
   stops = saved;
   depart = Number(params.get('t')) || 0;
-  for (const id of ['pace', 'units']) if ([...$(id).options].some(({ value }) => value === params.get(id))) $(id).value = params.get(id);
+  routeChoice = Math.max(0, Math.floor(Number(params.get('road')))) || 0;
+  const [every = '0', length = '30'] = (params.get('breaks') ?? '').split(',');
+  const values = { pace: params.get('pace'), units: params.get('units'), 'break-every': every, 'break-length': length };
+  for (const [id, value] of Object.entries(values)) if ([...$(id).options].some((option) => option.value === value)) $(id).value = value;
+  $('break-length').disabled = !Number($('break-every').value);
   return true;
 }
 
@@ -1033,6 +1165,11 @@ $('depart').addEventListener('change', ({ target }) => {
   update();
 });
 $('pace').addEventListener('change', update);
+$('break-every').addEventListener('change', ({ target }) => {
+  $('break-length').disabled = !Number(target.value);
+  update();
+});
+$('break-length').addEventListener('change', update);
 $('units').addEventListener('change', update);
 $('trip').addEventListener('submit', (event) => {
   event.preventDefault();
@@ -1047,6 +1184,11 @@ $('grid').addEventListener('click', ({ target }) => {
   update();
   $('grid').scrollLeft = scrollLeft;
   $('grid').querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
+});
+
+$('route-options').addEventListener('click', ({ target }) => {
+  const button = target.closest('[data-route]');
+  if (button) chooseRoute(Number(button.dataset.route));
 });
 
 $('better').addEventListener('click', ({ currentTarget }) => {
