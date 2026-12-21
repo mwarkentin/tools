@@ -75,6 +75,11 @@ def requests(page: Page, site_url) -> list[str]:
         "routing.openstreetmap.de": route_reply,
         "api.open-meteo.com": forecast_reply,
         "geocoding-api.open-meteo.com": search_reply,
+        # Road reports and warnings: none, unless a test says otherwise.
+        "ws.mapserver.transports.gouv.qc.ca": lambda url: {"type": "FeatureCollection", "features": []},
+        "api.open511.gov.bc.ca": lambda url: {"events": []},
+        "api.weather.gc.ca": lambda url: {"type": "FeatureCollection", "features": []},
+        "api.weather.gov": lambda url: {"type": "FeatureCollection", "features": []},
     }
 
     def handle(route):
@@ -327,3 +332,119 @@ def test_breaks_default_to_half_an_hour_every_three_and_a_half(page: Page, site_
     expect(page.locator("#facts")).to_contain_text("11 h including stops")
     expect(page.locator("#itinerary li.pause", has_text="Break for 30 min")).to_have_count(2)
     assert "breaks=210%2C30" in page.url
+
+
+def along(start: str, end: str, first: int, last: int) -> list[list[float]]:
+    """Points of the fake route between two stops, as route_reply draws it, from its first-th to last-th sixtieth."""
+    (lat1, lon1), (lat2, lon2) = ([float(n) for n in stop.split(",")[:2]] for stop in (start, end))
+    return [[lon1 + (lon2 - lon1) * i / 60, lat1 + (lat2 - lat1) * i / 60] for i in range(first, last + 1)]
+
+
+def quebec_road(coordinates, surface: str, visibility: str = "Good", since: str = "2026-12-20T08:30:00") -> dict:
+    properties = {"NomRoute": "autoroute 20", "DescriptionEtatChausseeEN": surface, "DescriptionVisibiliteEN": visibility, "EnVigueurDepuis": since}
+    return {"type": "Feature", "properties": properties, "geometry": {"type": "LineString", "coordinates": coordinates}}
+
+
+def canadian_alert(name: str, around: list[float], status: str = "issued", until: str = "2026-12-21T00:00:00Z") -> dict:
+    lon, lat = around
+    ring = [[lon - 0.3, lat - 0.3], [lon + 0.3, lat - 0.3], [lon + 0.3, lat + 0.3], [lon - 0.3, lat + 0.3], [lon - 0.3, lat - 0.3]]
+    properties = {
+        "alert_type": "warning", "alert_name_en": name, "status_en": status,
+        "validity_datetime": "2026-12-20T13:00:00Z", "event_end_datetime": until,
+    }
+    return {"type": "Feature", "properties": properties, "geometry": {"type": "Polygon", "coordinates": [ring]}}
+
+
+def fake(page: Page, host: str, reply) -> list[str]:
+    """Answers one host's requests with reply(url), and lists the URLs asked."""
+    asked = []
+
+    def handle(route):
+        asked.append(route.request.url)
+        body = reply(route.request.url)
+        if isinstance(body, int):
+            return route.fulfill(status=body, json={}, headers=CORS)
+        return route.fulfill(json=body, headers=CORS)
+
+    page.route(f"https://{host}/**", handle)
+    return asked
+
+
+def test_shows_road_reports_along_the_route(page: Page, site_url, requests):
+    near_montreal = along(TORONTO, MONTREAL, 45, 60)
+    across = [[-76.6, 44.0], [-76.6, 44.6]]  # crosses the route, doesn't follow it
+    roads = fake(page, "ws.mapserver.transports.gouv.qc.ca", lambda url: {"type": "FeatureCollection", "features": [
+        quebec_road(near_montreal, "Snow Covered", "Fair"),
+        quebec_road(across, "Ice Covered"),
+    ]})
+    page.goto(site_url + trip(TORONTO, MONTREAL))
+
+    last = page.locator("#itinerary li[data-index]").last
+    expect(last.locator(".report")).to_have_text("Reported 8:30 AM: Snow covered, reduced visibility")
+    expect(page.locator("#itinerary")).not_to_contain_text("Ice covered")
+    expect(page.locator("#itinerary li[data-index]").first.locator(".report")).to_have_count(0)
+    expect(page.locator("#reports-note")).to_have_text("Road reports cover only Québec and British Columbia so far.")
+    assert "urn:ogc:def:crs:OGC:1.3:CRS84" in roads[0] and "bbox=-79.449,43.656,-73.538,45.559" in roads[0]
+
+    # Leaving tomorrow, a report of now has likely changed by then.
+    page.fill("#depart", "2026-12-21T09:00")
+    page.dispatch_event("#depart", "change")
+    expect(last.locator(".report")).to_have_class(re.compile(r"\bstale\b"))
+
+
+def test_shows_warnings_where_and_when_the_drive_meets_them(page: Page, site_url, requests):
+    [halfway] = along(TORONTO, MONTREAL, 30, 30)  # reached at 10:30
+    fake(page, "api.weather.gc.ca", lambda url: {"type": "FeatureCollection", "features": [
+        canadian_alert("snowfall warning", halfway),
+        canadian_alert("freezing rain warning", halfway, status="ended"),
+        canadian_alert("blowing snow advisory", halfway, until="2026-12-20T15:00:00Z"),  # over before the drive gets there
+    ]})
+    page.goto(site_url + trip(TORONTO, MONTREAL))
+
+    warned = page.locator("#itinerary li[data-index]", has=page.locator(".warn"))
+    expect(warned.first).to_contain_text("⚠︎ Snowfall warning")
+    expect(page.locator("#itinerary")).not_to_contain_text("Freezing rain")
+    expect(page.locator("#itinerary")).not_to_contain_text("Blowing snow")
+    expect(page.locator("#reports-note")).to_contain_text(re.compile(r"^Snowfall warning near \w+"))
+    expect(page.locator("#itinerary li[data-index]").first.locator(".warn")).to_have_count(0)
+
+
+def test_says_when_a_road_is_reported_closed(page: Page, site_url, requests):
+    vancouver = "49.2827,-123.1207,America/Vancouver,0,Vancouver"
+    hope = "49.3858,-121.4419,America/Vancouver,0,Hope"
+    [[lon, lat]] = along(vancouver, hope, 30, 30)
+    event = {
+        "description": "Highway 1 closed between Agassiz and Hope for a vehicle incident. Detour available.",
+        "severity": "MAJOR", "updated": "2026-12-20T05:30:00-08:00",
+        "roads": [{"name": "Highway 1", "state": "CLOSED"}],
+        "geography": {"type": "Point", "coordinates": [lon, lat]},
+    }
+    bc = fake(page, "api.open511.gov.bc.ca", lambda url: {"events": [event]})
+    page.goto(site_url + trip(vancouver, hope))
+
+    expect(page.locator("#reports-note")).to_contain_text("Reported closed: Highway 1 closed between Agassiz and Hope for a vehicle incident.")
+    expect(page.locator("#itinerary .report")).to_have_text(["Reported 8:30 AM: Highway 1 closed between Agassiz and Hope for a vehicle incident"])
+    assert "status=ACTIVE" in bc[0]
+
+
+def test_asks_the_us_weather_service_for_points_in_the_us(page: Page, site_url, requests):
+    def american(url):
+        places = forecast_reply(url)
+        return [{**place, "timezone": "America/New_York"} for place in places]
+
+    page.route("https://api.open-meteo.com/**", lambda route: route.fulfill(json=american(route.request.url), headers=CORS))
+    storm = {"event": "Winter Storm Warning", "onset": "2026-12-20T08:00:00-05:00", "ends": "2026-12-20T23:00:00-05:00"}
+    asked = fake(page, "api.weather.gov", lambda url: {"type": "FeatureCollection", "features": [{"properties": storm}]})
+    page.goto(site_url + trip(TORONTO, MONTREAL))
+
+    expect(page.locator("#itinerary li[data-index]").first).to_contain_text("⚠︎ Winter Storm Warning")
+    expect(page.locator("#reports-note")).to_contain_text("Winter Storm Warning near Toronto.")
+    assert len(asked) == page.locator("#itinerary li[data-index]").count()
+    assert all("alerts/active?point=" in url for url in asked)
+
+
+def test_says_when_road_reports_cannot_be_had(page: Page, site_url, requests):
+    fake(page, "ws.mapserver.transports.gouv.qc.ca", lambda url: 500)
+    page.goto(site_url + trip(TORONTO, MONTREAL))
+    expect(page.locator("#reports-note")).to_contain_text("Couldn't get reports from Québec.")
+    expect(page.locator("#headline")).to_have_text("Light snow the whole way")
