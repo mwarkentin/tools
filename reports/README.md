@@ -54,6 +54,11 @@ secret is set: Manitoba (`MB_511_KEY`), Saskatchewan (`SK_511_KEY`), Alberta
 (`WI_511_KEY`), Louisiana (`LA_511_KEY`), Utah (`UT_511_KEY`) and
 Pennsylvania (`PA_511_KEY`).
 
+Saskatchewan shows no way to ask for a key (December 2026): its developer
+page is gone, so ask through https://hotline.gov.sk.ca/contact. Esri Canada
+has a keyless copy of its data (`Saskatchewan_Highway_Hotline` on
+services.arcgis.com), but it stopped updating on 2025-12-16, so don't use it.
+
 A key comes with a free account on the site: register, sign in, then request
 a key on the site's developer page (`/developers/doc`). New Brunswick's and
 Ontario's say so publicly, along with the limit of ten calls every 60

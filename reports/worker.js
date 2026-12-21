@@ -26,7 +26,7 @@ export const SITES = [
   { id: 'nl', name: '511 Newfoundland and Labrador', url: 'https://511nl.ca', key: 'NL_511_KEY', areas: ['Newfoundland and Labrador'], box: [-67.9, 46.5, -52.5, 60.5] },
   { id: 'id', name: 'Idaho 511', url: 'https://511.idaho.gov', key: 'ID_511_KEY', areas: ['Idaho'], box: [-117.3, 41.9, -111, 49.1] },
   { id: 'ak', name: 'Alaska 511', url: 'https://511.alaska.gov', key: 'AK_511_KEY', areas: ['Alaska'], box: [-170, 51, -129.9, 71.5] },
-  { id: 'az', name: 'AZ511', url: 'https://az511.com', key: 'AZ_511_KEY', areas: ['Arizona'], box: [-114.9, 31.3, -109, 37.1] },
+  { id: 'az', name: 'AZ511', url: 'https://az511.gov', key: 'AZ_511_KEY', areas: ['Arizona'], box: [-114.9, 31.3, -109, 37.1] },
   { id: 'ga', name: '511 Georgia', url: 'https://511ga.org', key: 'GA_511_KEY', areas: ['Georgia'], box: [-85.7, 30.3, -80.8, 35.1] },
   { id: 'fl', name: 'FL511', url: 'https://fl511.com', key: 'FL_511_KEY', areas: ['Florida'], box: [-87.7, 24.4, -79.9, 31.1] },
   { id: 'wi', name: '511 Wisconsin', url: 'https://511wi.gov', key: 'WI_511_KEY', areas: ['Wisconsin'], box: [-92.9, 42.4, -86.7, 47.4] },
@@ -122,14 +122,21 @@ function surfaceLevel(text) {
 export function conditionReport(item) {
   const primary = item['Primary Condition'] ?? item['Primary-Condition'] ?? item.PrimaryCondition;
   const secondary = item['Secondary Conditions'] ?? item['Secondary-Conditions'] ?? item.SecondaryConditions ?? [];
-  const surfaces = [primary, ...(Array.isArray(item.Condition) ? item.Condition : [item.Condition]), ...(Array.isArray(secondary) ? secondary : [secondary])]
-    .filter((text) => typeof text === 'string' && text.trim() && !/^(no data|unknown|n\/a)$/i.test(text.trim()))
-    .map((text) => text.trim())
-    .sort((a, b) => surfaceLevel(b) - surfaceLevel(a)); // worst first, as the page shows the start
+  const listed = (texts) => [texts].flat()
+    .filter((text) => typeof text === 'string' && text.trim() && !/^(no data|none|unknown|n\/a)$/i.test(text.trim()))
+    .map((text) => text.trim().replace(/^bare - /i, 'bare and '));
+  const coverage = listed(primary);
+  const details = listed(secondary);
+  // Ontario lists conditions with no main one: worst first, as the page shows the start.
+  const surfaces = [...coverage, ...details, ...listed(item.Condition).sort((a, b) => surfaceLevel(b) - surfaceLevel(a))];
   const geometry = lines(item.EncodedPolyline);
   if (!surfaces.length || !geometry) return null;
-  let level = Math.max(...surfaces.map(surfaceLevel));
-  const visibility = { fair: 'reduced visibility', poor: 'poor visibility' }[String(item.Visibility ?? '').trim().toLowerCase()];
+  // A primary condition says how much of the road is covered, and the
+  // secondary ones with what: "Partly Covered" with "Snow Packed" is partly
+  // covered. So they only raise a bare road to patches, unless they close it.
+  const detailLevel = (text) => (/closed|impassable|travel not recommended/i.test(text) ? surfaceLevel(text) : Math.min(1, surfaceLevel(text)));
+  let level = Math.max(...surfaces.map((text) => (coverage.length && !coverage.includes(text) ? detailLevel(text) : surfaceLevel(text))));
+  const visibility = { fair: 'reduced visibility', reduced: 'reduced visibility', poor: 'poor visibility' }[String(item.Visibility ?? '').trim().toLowerCase()];
   if (visibility) level = Math.max(level, visibility === 'poor visibility' ? 2 : 1);
   if (/^yes$/i.test(item.Drifting ?? '')) level = Math.max(level, 1);
   const text = [...new Set(surfaces.map((surface) => surface.toLowerCase()))].map((surface, i) => (i ? surface : sentenceCase(surface)));
@@ -149,7 +156,9 @@ export function eventReport(item, time) {
   // Work on a schedule ("Nightly Construction ...") is marked a full closure
   // for the whole project, day and night, so it's only ever a minor report.
   // A ramp's closure isn't the highway's, though the ramp runs beside it.
-  const recurring = Array.isArray(item.RecurrenceSchedules) ? item.RecurrenceSchedules.length > 0 : Boolean(String(item.RecurrenceSchedules ?? '').trim());
+  // A schedule that says "Active all day" is no schedule: it's in force.
+  const schedule = [item.Recurrence, item.RecurrenceSchedules].flat().filter(Boolean).map((part) => (typeof part === 'string' ? part : JSON.stringify(part))).join(' ').trim();
+  const recurring = Boolean(schedule) && !/^none$/i.test(schedule) && !/active all day/i.test(schedule);
   const scheduled = recurring || /^(nightly|daily|overnight|weekend|weekday|weekly)\b/i.test(first);
   const ramp = /\b(on|off)[- ]?ramp\b|\bramp\b/i.test(first);
   const closed = item.IsFullClosure === true && !scheduled && !ramp;
