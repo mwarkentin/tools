@@ -169,8 +169,7 @@ def test_lists_the_trips_country_first_and_nearest_first(page: Page, site_url, r
     page.press("#stop-1", "Enter")
     expect(page.locator("#stop-1")).to_have_value("Saint John")
     page.click("#check")
-    expect(page.locator("#headline")).not_to_be_empty()
-    assert "45.2733%2C-66.0633" in page.evaluate("location.hash")
+    expect(page).to_have_url(re.compile(r"s=45\.2733%2C-66\.0633"))  # New Brunswick's
 
 
 def test_a_picked_places_country_comes_first_even_when_another_is_nearer(page: Page, site_url, requests):
@@ -186,8 +185,7 @@ def test_a_place_typed_but_not_picked_is_the_nearest_in_the_trips_country(page: 
     page.goto(site_url + trip(SAINT_HYACINTHE, MONTREAL))
     page.fill("#stop-1", "Saint John")
     page.click("#check")
-    expect(page.locator("#headline")).not_to_be_empty()
-    assert "45.2733%2C-66.0633" in page.evaluate("location.hash")
+    expect(page).to_have_url(re.compile(r"s=45\.2733%2C-66\.0633"))  # New Brunswick's
 
 
 @pytest.mark.parametrize(("languages", "first"), [(["en-US"], "🇺🇸 United States"), (["fr-CA", "en"], "🇨🇦 Canada")])
