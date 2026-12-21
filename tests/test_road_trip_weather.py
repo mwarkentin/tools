@@ -92,6 +92,7 @@ def requests(page: Page, site_url) -> list[str]:
         "api.open511.gov.bc.ca": lambda url: {"events": []},
         "api.weather.gc.ca": lambda url: {"type": "FeatureCollection", "features": []},
         "api.weather.gov": lambda url: {"type": "FeatureCollection", "features": []},
+        "roads.michaelwarkentin.com": lambda url: {"sources": [], "covered": [], "reports": []},
     }
 
     def handle(route):
@@ -561,8 +562,9 @@ def test_keeps_working_when_the_worker_cannot_be_reached(page: Page, site_url, r
     expect(page.locator("#headline")).to_have_text("Light snow the whole way")
 
 
-def test_asks_no_worker_until_one_is_set(page: Page, site_url, requests):
+def test_asks_the_live_worker_by_default(page: Page, site_url, requests):
+    asked = fake(page, "roads.michaelwarkentin.com", lambda url: worker_reply(covered=[ONTARIO]))
     page.goto(site_url + trip(TORONTO, MONTREAL))
-    expect(page.locator("#reports-note")).to_have_text("Road reports cover only Québec and British Columbia so far.")
+    expect(page.locator("#reports-note")).to_have_text("Road reports cover only Québec, British Columbia and Ontario so far. Those for Ontario come from Ontario 511.")
+    assert asked == ["https://roads.michaelwarkentin.com/reports?bbox=-79.449,43.656,-73.538,45.559"]
     assert "roads.test" not in requests
-    assert not any(host and host.startswith("roads.") for host in requests)

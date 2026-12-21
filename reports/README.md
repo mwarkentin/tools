@@ -103,10 +103,9 @@ placeholder in `wrangler.toml`.
 The Worker has no workers.dev address. It answers at
 `roads.michaelwarkentin.com`, a custom domain made in mwarkentin/infra
 (`worker_domains.tf`) once the first deploy has made the Worker, so
-`wrangler.toml` declares no `routes`. Then `REPORTS_URL` in
-`road-trip-weather.html` is set to `https://roads.michaelwarkentin.com`.
-Until then the page asks no Worker, and any page can be pointed at one with
-`?reports=<url>`.
+`wrangler.toml` declares no `routes`. `REPORTS_URL` in
+`road-trip-weather.html` points there, and any page can be pointed at
+another Worker with `?reports=<url>`.
 
 ## Testing
 
