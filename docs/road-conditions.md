@@ -189,7 +189,7 @@ an adapter of their own, and are the least worth the effort.
    its stretch and any warning in force when the drive gets there, the
    map draws reported stretches dashed beside the route, and the verdict
    names closures and warnings.
-2. **A Worker (built, waiting on keys):** the 511 platform, through
+2. **A Worker (done; sites go live as their keys come):** the 511 platform, through
    `tools-road-reports` (`reports/`, see `reports/README.md`). Every five
    minutes it fetches each site that has a key, two calls a site, into KV,
    and answers the page by bounding box in the same shape as Québec's and
@@ -198,10 +198,11 @@ an adapter of their own, and are the least worth the effort.
    it. New Brunswick, Nova Scotia, Ontario and New England 511 come first;
    Manitoba, Saskatchewan, Alberta, Yukon, Newfoundland and Labrador and the
    nine states are already a line each in its config. The Worker is
-   deployed at `roads.michaelwarkentin.com`, and the page asks it. **No site
-   is live yet:** each needs its developer key set as a Worker secret
-   (`reports/README.md`). Until then the Worker answers with no reports and
-   the page shows only Québec and British Columbia, as before.
+   deployed at `roads.michaelwarkentin.com`, and the page asks it. **Live:
+   Ontario**, since 2026-12-21. New Brunswick's and Manitoba's keys are
+   waiting for approval, and Saskatchewan shows no way to ask for one. Each
+   site starts once its key is set as a Worker secret
+   (`reports/README.md`).
 3. **Work zones:** WZDx's keyless feeds through the same Worker, for
    lane closures and construction across most of the US.
 4. **Maybe:** the states on their own systems, one by one, or a

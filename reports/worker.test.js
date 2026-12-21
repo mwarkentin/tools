@@ -101,6 +101,21 @@ test('reads New Brunswick style winter roads', () => {
   assert.equal(conditionReport({ 'Primary-Condition': 'Bare Dry', EncodedPolyline: encode(FREDERICTON) }).level, 0);
 });
 
+test('a primary condition sets the level, and secondary ones say with what', () => {
+  const read = (primary, secondary, visibility = 'Good') => {
+    const { level, text } = conditionReport({ 'Primary Condition': primary, 'Secondary Conditions': secondary, Visibility: visibility, EncodedPolyline: [encode(FREDERICTON)] });
+    return [level, text];
+  };
+  assert.deepEqual(read('Bare - Dry', []), [0, 'Bare and dry']);
+  assert.deepEqual(read('Bare', null, null), [0, 'Bare']);
+  assert.deepEqual(read('Bare - Wet', ['Drifting Snow']), [1, 'Bare and wet, drifting snow']);
+  assert.deepEqual(read('Partly Covered', ['Snow Packed', 'Ice']), [1, 'Partly covered, snow packed, ice']);
+  assert.deepEqual(read('Covered', ['Loose Snow']), [2, 'Covered, loose snow']);
+  assert.deepEqual(read('Closed', 'None'), [3, 'Closed']);
+  assert.deepEqual(read('Partly Covered', ['Travel Not Recommended']), [2, 'Partly covered, travel not recommended']);
+  assert.deepEqual(read('Bare - Dry', [], 'Reduced'), [1, 'Bare and dry, reduced visibility']);
+});
+
 test("reads Ontario's road conditions, and several lines as one", () => {
   const report = conditionReport({
     LocationDescription: 'From Kenora to Ontario/Manitoba border', Condition: ['Snow packed', 'Ice covered'],
@@ -133,6 +148,8 @@ test('reads events in force now, closures worst', () => {
   assert.deepEqual([ramp.level, ramp.closed], [2, false]);
   const recurring = eventReport({ ...base, EventType: 'closures', IsFullClosure: true, RecurrenceSchedules: 'Mon-Fri 22:00-05:00' }, NOW);
   assert.deepEqual([recurring.level, recurring.closed], [1, false]);
+  const allDay = eventReport({ ...base, EventType: 'closures', IsFullClosure: true, Recurrence: '<b>Mon, Tue, Wed, Thu, Fri, Sat, Sun:</b><br/>Active all day<br/><br/>' }, NOW);
+  assert.deepEqual([allDay.level, allDay.closed], [3, true], 'a schedule of all day, every day is a closure now');
   const road = eventReport({ ...base, Description: 'Closure on Barnes St Both Directions from HWY 661 to the end of the road, Gogama.', EventType: 'closures', IsFullClosure: true }, NOW);
   assert.deepEqual([road.level, road.closed], [3, true]);
   assert.equal(eventReport({ ...base, PlannedEndDate: NOW - 60 }, NOW), null, 'over');
