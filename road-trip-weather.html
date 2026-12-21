@@ -621,9 +621,9 @@ const CANADA = [-141.1, 41.6, -52.6, 83.2];
 const US_ZONE = /^(America\/(New_York|Chicago|Denver|Los_Angeles|Phoenix|Anchorage|Juneau|Sitka|Nome|Yakutat|Metlakatla|Adak|Boise|Detroit|Menominee|Indiana\/\w+|Kentucky\/\w+|North_Dakota\/\w+)|Pacific\/Honolulu)$/;
 const QUEBEC_ROADS = 'https://ws.mapserver.transports.gouv.qc.ca/swtq?service=wfs&version=2.0.0&request=getfeature&typename=ms:conditions_routieres&srsname=EPSG:4326&outputformat=geojson';
 // The road reports Worker (reports/ in this repo), which serves the 511
-// platform's provinces and states with its keys. Empty until it's deployed;
-// `?reports=<url>` points the page at another, for tests and previews.
-const REPORTS_URL = '';
+// platform's provinces and states with its keys. `?reports=<url>` points the
+// page at another, for tests.
+const REPORTS_URL = 'https://roads.michaelwarkentin.com';
 const REPORTS_AREA = [-170, 24, -52, 72]; // the 511 platform's provinces and states, roughly
 const reportsUrl = (new URLSearchParams(location.search).get('reports') || REPORTS_URL).replace(/\/+$/, '');
 let reports = null; // { route, fetched, loading, roads, warnings, failed }

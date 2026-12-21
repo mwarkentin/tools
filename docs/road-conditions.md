@@ -197,10 +197,11 @@ an adapter of their own, and are the least worth the effort.
    credits the sites it has reports from, and says so when it can't reach
    it. New Brunswick, Nova Scotia, Ontario and New England 511 come first;
    Manitoba, Saskatchewan, Alberta, Yukon, Newfoundland and Labrador and the
-   nine states are already a line each in its config. **No site is live
-   yet:** each needs its developer key set as a Worker secret, and the
-   Worker needs its KV namespace and domain from mwarkentin/infra. Until
-   then the page shows only Québec and British Columbia, as before.
+   nine states are already a line each in its config. The Worker is
+   deployed at `roads.michaelwarkentin.com`, and the page asks it. **No site
+   is live yet:** each needs its developer key set as a Worker secret
+   (`reports/README.md`). Until then the Worker answers with no reports and
+   the page shows only Québec and British Columbia, as before.
 3. **Work zones:** WZDx's keyless feeds through the same Worker, for
    lane closures and construction across most of the US.
 4. **Maybe:** the states on their own systems, one by one, or a
