@@ -63,11 +63,42 @@ export function decodePolyline(text) {
   return points;
 }
 
+// Drop the points a line doesn't need to stay within `metres` of itself
+// (Douglas-Peucker). The sites draw roads a few metres apart, which is far
+// more than the page needs to match a route within 150 m, and a phone would
+// download all of it.
+const SIMPLIFY = 20; // metres
+export function simplify(line, metres = SIMPLIFY) {
+  if (line.length < 3) return line;
+  const across = Math.cos((line[0][1] * Math.PI) / 180) * 111320;
+  const xy = line.map(([lon, lat]) => [lon * across, lat * 110540]);
+  const keep = new Uint8Array(line.length);
+  keep[0] = keep[line.length - 1] = 1;
+  const stack = [[0, line.length - 1]];
+  while (stack.length) {
+    const [a, b] = stack.pop();
+    const [[ax, ay], [bx, by]] = [xy[a], xy[b]];
+    const [dx, dy] = [bx - ax, by - ay];
+    const length = Math.hypot(dx, dy);
+    let [far, farthest] = [-1, metres];
+    for (let i = a + 1; i < b; i++) {
+      const [px, py] = xy[i];
+      const away = length ? Math.abs(dy * (px - ax) - dx * (py - ay)) / length : Math.hypot(px - ax, py - ay);
+      if (away > farthest) [far, farthest] = [i, away];
+    }
+    if (far > 0) {
+      keep[far] = 1;
+      stack.push([a, far], [far, b]);
+    }
+  }
+  return line.filter((_, i) => keep[i]);
+}
+
 // A site's EncodedPolyline is a string, a list of them, or empty.
 function lines(encoded) {
   const found = (Array.isArray(encoded) ? encoded : [encoded])
     .filter((text) => typeof text === 'string' && text)
-    .map(decodePolyline)
+    .map((text) => simplify(decodePolyline(text)))
     .filter((line) => line.length > 1);
   if (!found.length) return null;
   return found.length === 1 ? { type: 'LineString', coordinates: found[0] } : { type: 'MultiLineString', coordinates: found };
@@ -93,7 +124,8 @@ export function conditionReport(item) {
   const secondary = item['Secondary Conditions'] ?? item['Secondary-Conditions'] ?? item.SecondaryConditions ?? [];
   const surfaces = [primary, ...(Array.isArray(item.Condition) ? item.Condition : [item.Condition]), ...(Array.isArray(secondary) ? secondary : [secondary])]
     .filter((text) => typeof text === 'string' && text.trim() && !/^(no data|unknown|n\/a)$/i.test(text.trim()))
-    .map((text) => text.trim());
+    .map((text) => text.trim())
+    .sort((a, b) => surfaceLevel(b) - surfaceLevel(a)); // worst first, as the page shows the start
   const geometry = lines(item.EncodedPolyline);
   if (!surfaces.length || !geometry) return null;
   let level = Math.max(...surfaces.map(surfaceLevel));
@@ -114,8 +146,14 @@ export function eventReport(item, time) {
   const geometry = lines(item.EncodedPolyline) ?? point(item.Latitude, item.Longitude);
   const [first] = String(item.Description ?? '').trim().split(/(?<=\.)\s/);
   if (!geometry || !first) return null;
-  const closed = item.IsFullClosure === true;
-  const major = /major|high|severe/i.test(item.Severity ?? '') || item.EventType === 'closures';
+  // Work on a schedule ("Nightly Construction ...") is marked a full closure
+  // for the whole project, day and night, so it's only ever a minor report.
+  // A ramp's closure isn't the highway's, though the ramp runs beside it.
+  const recurring = Array.isArray(item.RecurrenceSchedules) ? item.RecurrenceSchedules.length > 0 : Boolean(String(item.RecurrenceSchedules ?? '').trim());
+  const scheduled = recurring || /^(nightly|daily|overnight|weekend|weekday|weekly)\b/i.test(first);
+  const ramp = /\b(on|off)[- ]?ramp\b|\bramp\b/i.test(first);
+  const closed = item.IsFullClosure === true && !scheduled && !ramp;
+  const major = !scheduled && (item.IsFullClosure === true || /major|high|severe/i.test(item.Severity ?? '') || item.EventType === 'closures');
   return { level: closed ? 3 : major ? 2 : 1, closed, text: first.replace(/\.$/, ''), since: unix(item.LastUpdated) ?? start, geometry };
 }
 
