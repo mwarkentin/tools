@@ -103,8 +103,12 @@
     position: absolute; z-index: 5; left: 52px; right: 0; top: 50px; margin: 0; padding: 4px; list-style: none;
     background: #fff; color: var(--sign-ink); border: 2px solid; border-radius: 6px; box-shadow: 0 8px 20px #0004;
   }
-  .list li { padding: 8px 10px; border-radius: 4px; line-height: 1.25; cursor: pointer; }
-  .list li[aria-selected="true"], .list li:hover { background: var(--sign); }
+  .list { max-height: min(60vh, 440px); overflow-y: auto; }
+  .list .country { display: block; padding: 8px 10px 2px; color: #565a55; font-size: 0.8125rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+  .list li + li .country { margin-top: 4px; border-top: 1px solid #0002; padding-top: 10px; }
+  .list .flag { font-size: 1.125rem; text-transform: none; vertical-align: -2px; }
+  .list [role="option"] { padding: 8px 10px; border-radius: 4px; line-height: 1.25; cursor: pointer; }
+  .list [role="option"][aria-selected="true"], .list [role="option"]:hover { background: var(--sign); }
   .list small { display: block; color: #565a55; font-size: 0.875rem; }
 
   /* Verdict */
@@ -341,9 +345,10 @@ const MAP_STYLES = 'https://tiles.openfreemap.org/styles/';
 
 // A stop is { name, lat, lon, zone, rest }: rest is minutes spent there, and
 // lat is missing until typed text has been looked up.
+// An example trip until it's changed; it says nothing of where you are.
 let stops = [
-  { name: 'Toronto', lat: 43.7064, lon: -79.3986, zone: 'America/Toronto', rest: 0 },
-  { name: 'Montréal', lat: 45.5088, lon: -73.5878, zone: 'America/Toronto', rest: 0 },
+  { name: 'Toronto', lat: 43.7064, lon: -79.3986, zone: 'America/Toronto', rest: 0, example: true },
+  { name: 'Montréal', lat: 45.5088, lon: -73.5878, zone: 'America/Toronto', rest: 0, example: true },
 ];
 let depart = 0; // Unix seconds, like every other time here
 let routes = []; // the router's suggestions, fastest first
@@ -434,9 +439,52 @@ async function fetchJson(url, service, attempts = 2) {
   throw new Error(`The ${service} service returned an error (${response.status}). Try again in a few minutes.`);
 }
 
-async function searchPlaces(text) {
+// Places are listed by country, the trip's own first, nearest first within
+// each: the trip's country is the nearest stop already found's, or the one
+// the browser is set to before any is.
+function nearestFound(i) {
+  for (let step = 1; step < stops.length; step++) {
+    for (const j of [i - step, i + step]) if (Number.isFinite(stops[j]?.lat) && !stops[j].example) return stops[j];
+  }
+  return null;
+}
+
+function kmBetween(a, b) {
+  const rad = Math.PI / 180;
+  const h = Math.sin(((b.lat - a.lat) * rad) / 2) ** 2
+    + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(((b.lon - a.lon) * rad) / 2) ** 2;
+  return 12742 * Math.asin(Math.sqrt(h));
+}
+
+function browserCountry() {
+  for (const tag of navigator.languages ?? []) {
+    try {
+      const { region } = new Intl.Locale(tag);
+      if (region && /^[A-Z]{2}$/.test(region)) return region;
+    } catch {
+      // Not a tag Intl understands.
+    }
+  }
+  return '';
+}
+
+function orderPlaces(places, near) {
+  // A stop from a saved link or "my location" has no country: its nearest place's is the trip's.
+  const home = near ? near.country : browserCountry();
+  const away = (place) => (near ? kmBetween(near, place) : 0);
+  const groups = new Map();
+  for (const place of [...places].sort((a, b) => away(a) - away(b))) {
+    if (!groups.has(place.country)) groups.set(place.country, []);
+    groups.get(place.country).push(place);
+  }
+  return [...groups.values()].sort((a, b) => (b[0].country === home) - (a[0].country === home)).flat();
+}
+
+const flag = (code) => (/^[A-Z]{2}$/.test(code) ? String.fromCodePoint(...[...code].map((letter) => 0x1f1a5 + letter.charCodeAt(0))) : '');
+
+async function searchPlaces(text, i) {
   const search = async (name) => {
-    const params = new URLSearchParams({ name, count: 6, language: 'en', format: 'json' });
+    const params = new URLSearchParams({ name, count: 10, language: 'en', format: 'json' });
     const { results = [] } = await fetchJson(`https://geocoding-api.open-meteo.com/v1/search?${params}`, 'place search');
     return results;
   };
@@ -444,13 +492,16 @@ async function searchPlaces(text) {
   // "St Hyacinthe" finds nothing; "Saint Hyacinthe" does.
   const spelledOut = text.replace(/\b(s)t(e?)\b\.?[\s-]+/gi, '$1aint$2 ');
   if (!results.length && spelledOut !== text) results = await search(spelledOut);
-  return results.map((place) => ({
+  const places = results.map((place) => ({
     name: place.name,
-    region: [place.admin1, place.country].filter(Boolean).join(', '),
+    region: place.admin1 ?? '',
+    country: place.country_code ?? '',
+    countryName: place.country ?? '',
     lat: place.latitude,
     lon: place.longitude,
     zone: place.timezone || HERE_ZONE,
   }));
+  return orderPlaces(places, nearestFound(i));
 }
 
 // The router only suggests other roads for a trip with no stops between, so
@@ -1184,9 +1235,9 @@ async function resolveStops() {
       throw new Error('Enter a town or city for every stop.');
     }
     setStatus(`Looking up ${stop.name}…`);
-    const [place] = await searchPlaces(stop.name);
+    const [place] = await searchPlaces(stop.name, i);
     if (!place) throw new Error(`Couldn't find “${stop.name}”. Try the nearest town, with its province or state.`);
-    const { region, ...found } = place;
+    const { region, countryName, ...found } = place;
     stops[i] = { ...found, rest: stop.rest };
     $(`stop-${i}`).value = found.name;
   }
@@ -1330,12 +1381,15 @@ function closeLists() {
 
 function setActive(stop, index) {
   activeMatch = index;
-  [...$(`list-${stop}`).children].forEach((item, i) => item.setAttribute('aria-selected', String(i === index)));
+  $(`list-${stop}`).querySelectorAll('[role="option"]').forEach((item, i) => {
+    item.setAttribute('aria-selected', String(i === index));
+    if (i === index) item.scrollIntoView({ block: 'nearest' });
+  });
   $(`stop-${stop}`).setAttribute('aria-activedescendant', `match-${stop}-${index}`);
 }
 
 function choose(stop, index) {
-  const { region, ...place } = matches[index];
+  const { region, countryName, ...place } = matches[index];
   stops[stop] = { ...place, rest: stops[stop].rest };
   $(`stop-${stop}`).value = place.name;
   closeLists();
@@ -1346,7 +1400,7 @@ async function suggest(stop, text) {
   const id = latestSearch;
   let found = [];
   try {
-    found = await searchPlaces(text);
+    found = await searchPlaces(text, stop);
   } catch (error) {
     if (id === latestSearch) setStatus(error.message);
     return;
@@ -1354,7 +1408,15 @@ async function suggest(stop, text) {
   if (id !== latestSearch || !found.length) return;
   matches = found;
   const list = $(`list-${stop}`);
-  list.innerHTML = matches.map(({ name, region }, i) => `<li role="option" id="match-${stop}-${i}" data-match="${i}">${escapeHtml(name)}<small>${escapeHtml(region)}</small></li>`).join('');
+  const option = ({ name, region }, i) => `<div role="option" id="match-${stop}-${i}" data-match="${i}">${escapeHtml(name)}${region ? `<small>${escapeHtml(region)}</small>` : ''}</div>`;
+  let html = '';
+  matches.forEach((place, i) => {
+    if (i && place.country === matches[i - 1].country) return;
+    const group = matches.map((other, j) => [other, j]).filter(([other]) => other.country === place.country);
+    const label = `group-${stop}-${i}`;
+    html += `<li role="group" aria-labelledby="${label}"><span class="country" id="${label}"><span class="flag" aria-hidden="true">${flag(place.country)}</span> ${escapeHtml(place.countryName || 'Elsewhere')}</span>${group.map(([other, j]) => option(other, j)).join('')}</li>`;
+  });
+  list.innerHTML = html;
   list.hidden = false;
   $(`stop-${stop}`).setAttribute('aria-expanded', 'true');
   setActive(stop, 0);

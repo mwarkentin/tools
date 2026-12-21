@@ -17,10 +17,18 @@ TORONTO = "43.7064,-79.3986,America/Toronto,0,Toronto"
 KINGSTON = "44.2298,-76.4810,America/Toronto,60,Kingston"
 MONTREAL = "45.5088,-73.5878,America/Toronto,0,Montréal"
 
+# What the place search finds, in its own order: the biggest places first.
 PLACES = {
-    "Bradford, ON": ("Bradford", 44.1168, -79.5663, "Ontario"),
-    "Saint Hyacinthe, QC": ("Saint-Hyacinthe", 45.6308, -72.957, "Quebec"),
+    "Bradford, ON": [("Bradford", 44.1168, -79.5663, "Ontario", "CA")],
+    "Saint Hyacinthe, QC": [("Saint-Hyacinthe", 45.6308, -72.957, "Quebec", "CA")],
+    "Saint John": [
+        ("Saint John", 41.4500, -87.4703, "Indiana", "US"),
+        ("Saint John", 37.9986, -98.7606, "Kansas", "US"),
+        ("Saint John", 45.2733, -66.0633, "New Brunswick", "CA"),
+        ("Saint John", 18.3358, -64.7281, None, "VI"),
+    ],
 }
+COUNTRIES = {"CA": "Canada", "US": "United States", "VI": "U.S. Virgin Islands"}
 
 
 def route_reply(url: str) -> dict:
@@ -59,11 +67,15 @@ def forecast_reply(url: str) -> list[dict]:
 
 
 def search_reply(url: str) -> dict:
-    place = PLACES.get(parse_qs(urlsplit(url).query)["name"][0])
-    if not place:
+    places = PLACES.get(parse_qs(urlsplit(url).query)["name"][0])
+    if not places:
         return {}
-    name, lat, lon, region = place
-    return {"results": [{"name": name, "latitude": lat, "longitude": lon, "admin1": region, "country": "Canada", "timezone": "America/Toronto"}]}
+    results = [
+        {"name": name, "latitude": lat, "longitude": lon, "country_code": code, "country": COUNTRIES[code], "timezone": "America/Toronto"}
+        | ({"admin1": region} if region else {})
+        for name, lat, lon, region, code in places
+    ]
+    return {"results": results}
 
 
 @pytest.fixture
@@ -129,10 +141,61 @@ def test_typed_places_are_looked_up_when_checking(page: Page, site_url, requests
 def test_picking_a_suggestion(page: Page, site_url, requests):
     page.goto(f"{site_url}/road-trip-weather")
     page.fill("#stop-0", "Bradford, ON")
-    expect(page.locator("#list-0 li")).to_have_text("BradfordOntario, Canada")
+    expect(page.locator("#list-0 .country")).to_have_text("🇨🇦 Canada")
+    expect(page.locator("#list-0 [role=option]")).to_have_text("BradfordOntario")
     page.press("#stop-0", "Enter")
     expect(page.locator("#stop-0")).to_have_value("Bradford")
     expect(page.locator("#list-0")).to_be_hidden()
+
+
+def suggested(page: Page, stop: int) -> list[str]:
+    """The countries the list shows, in order, each with its places' regions."""
+    return page.locator(f"#list-{stop} [role=group]").evaluate_all(
+        """groups => groups.map((group) => [group.querySelector('.country').textContent.trim(),
+          ...[...group.querySelectorAll('[role=option]')].map((option) => option.querySelector('small')?.textContent ?? '')].join(': '))"""
+    )
+
+
+def test_lists_the_trips_country_first_and_nearest_first(page: Page, site_url, requests):
+    page.goto(site_url + trip(SAINT_HYACINTHE, MONTREAL))
+    page.fill("#stop-1", "Saint John")
+    expect(page.locator("#list-1 [role=group]")).to_have_count(3)
+    assert suggested(page, 1) == [
+        "🇨🇦 Canada: New Brunswick",
+        "🇺🇸 United States: Indiana: Kansas",
+        "🇻🇮 U.S. Virgin Islands: ",
+    ]
+    expect(page.locator("#list-1 [role=group]").first).to_have_accessible_name("Canada")
+    page.press("#stop-1", "Enter")
+    expect(page.locator("#stop-1")).to_have_value("Saint John")
+    page.click("#check")
+    expect(page.locator("#headline")).not_to_be_empty()
+    assert "45.2733%2C-66.0633" in page.evaluate("location.hash")
+
+
+def test_a_picked_places_country_comes_first_even_when_another_is_nearer(page: Page, site_url, requests):
+    page.goto(f"{site_url}/road-trip-weather")
+    page.fill("#stop-0", "Bradford, ON")
+    page.press("#stop-0", "Enter")
+    page.fill("#stop-1", "Saint John")  # Indiana is nearer Bradford than New Brunswick is
+    expect(page.locator("#list-1 [role=group]")).to_have_count(3)
+    assert suggested(page, 1)[:2] == ["🇨🇦 Canada: New Brunswick", "🇺🇸 United States: Indiana: Kansas"]
+
+
+def test_a_place_typed_but_not_picked_is_the_nearest_in_the_trips_country(page: Page, site_url, requests):
+    page.goto(site_url + trip(SAINT_HYACINTHE, MONTREAL))
+    page.fill("#stop-1", "Saint John")
+    page.click("#check")
+    expect(page.locator("#headline")).not_to_be_empty()
+    assert "45.2733%2C-66.0633" in page.evaluate("location.hash")
+
+
+@pytest.mark.parametrize(("languages", "first"), [(["en-US"], "🇺🇸 United States"), (["fr-CA", "en"], "🇨🇦 Canada")])
+def test_before_any_place_is_picked_the_browsers_country_comes_first(page: Page, site_url, requests, languages, first):
+    page.add_init_script(f"Object.defineProperty(navigator, 'languages', {{ get: () => {languages!r} }})")
+    page.goto(f"{site_url}/road-trip-weather")  # the example trip says nothing of where you are
+    page.fill("#stop-0", "Saint John")
+    expect(page.locator("#list-0 .country").first).to_have_text(first)
 
 
 def test_suggests_a_better_departure_without_fetching_again(page: Page, site_url, requests):
