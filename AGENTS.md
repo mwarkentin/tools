@@ -158,6 +158,18 @@ These send CORS headers, so a tool can call them with `fetch()`:
 - OpenFreeMap, for MapLibre map styles: `tiles.openfreemap.org/styles/...`
 - Wikipedia: `en.wikipedia.org/w/api.php?origin=*&...` and
   `en.wikipedia.org/api/rest_v1/...`
+- Québec's winter road conditions, live, with no key:
+  `ws.mapserver.transports.gouv.qc.ca/swtq?service=wfs&...&outputformat=geojson`,
+  with `bbox=<west>,<south>,<east>,<north>,urn:ogc:def:crs:OGC:1.3:CRS84`
+  (CC BY 4.0)
+- DriveBC's road events, Open511: `api.open511.gov.bc.ca/events?format=json&bbox=...`
+- Environment Canada's weather warnings:
+  `api.weather.gc.ca/collections/weather-alerts/items?f=json&bbox=...`
+- US National Weather Service alerts, one point at a time, US only:
+  `api.weather.gov/alerts/active?point=<lat>,<lon>`
+
+`docs/road-conditions.md` has the research behind the last four, and the
+road report services that need a key.
 
 An API without CORS needs a server-side proxy such as a Cloudflare Worker.
 Ask before adding one.

@@ -181,9 +181,12 @@ an adapter of their own, and are the least worth the effort.
 
 ## A plan, best effort
 
-1. **In the page:** Québec's winter conditions, DriveBC events, and
-   ECCC and NWS warnings, with coverage said for every route. No
-   infrastructure.
+1. **In the page (done):** Québec's winter conditions, DriveBC events,
+   and ECCC and NWS warnings, with coverage said for every route. No
+   infrastructure. Each row of "Along the way" shows the worst report on
+   its stretch and any warning in force when the drive gets there, the
+   map draws reported stretches dashed beside the route, and the verdict
+   names closures and warnings.
 2. **A Worker:** the 511 platform, starting with New Brunswick, Nova
    Scotia, Ontario and New England 511, then the other provinces and
    states it serves. Needs keys from each site's free developer account,

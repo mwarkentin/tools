@@ -28,6 +28,10 @@
     --wind1: #79c9b7;
     --wind2: #0e7a66;
     --storm2: #c8410b;
+    /* Road reports: 1 partly covered or minor, 2 covered, icy or major, 3 closed. */
+    --report1: #e0a100;
+    --report2: #d35400;
+    --report3: #c0142f;
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -49,6 +53,9 @@
       --wind1: #4fa593;
       --wind2: #17a58b;
       --storm2: #f0642a;
+      --report1: #f2b51d;
+      --report2: #f07a2a;
+      --report3: #ff4d6a;
     }
   }
   * { box-sizing: border-box; min-width: 0; }
@@ -162,6 +169,13 @@
   .place b { font-weight: 600; }
   .place .major { font-weight: 700; font-size: 1.1rem; }
   .place span { display: block; color: var(--muted); font-size: 0.95rem; }
+  .place .report, .place .warn { color: var(--fg); font-size: 0.875rem; margin-top: 3px; }
+  .place .report::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 2px; background: var(--r, var(--clear)); }
+  .place .report.stale { opacity: 0.6; }
+  .place .warn { font-weight: 600; }
+  #reports-note:empty, #map-key[hidden] { display: none; }
+  #reports-note { margin-top: 8px; }
+  #reports-note b { color: var(--fg); }
   .temp { font-weight: 700; font-size: 1.25rem; line-height: 1.1; text-align: right; }
   .credits .note { font-size: 0.875rem; max-width: 80ch; margin-bottom: 8px; }
   .credits a { color: inherit; }
@@ -267,6 +281,7 @@
       <div>
         <h2 id="headline" aria-live="polite"></h2>
         <p id="facts"></p>
+        <p id="reports-note" class="note" aria-live="polite"></p>
         <button type="button" class="plain" id="better" hidden></button>
         <div id="routes" hidden>
           <h3>Roads to take</h3>
@@ -296,6 +311,7 @@
         </div>
         <div class="map-side">
           <div id="map" role="region" aria-label="Map of the route, coloured by forecast conditions"></div>
+          <p class="note" id="map-key" hidden>Dashed beside the route: roads reported partly covered (amber), covered or icy (orange) or closed (red).</p>
           <button type="button" class="plain" id="copy">Copy link to this trip</button>
         </div>
       </div>
@@ -305,7 +321,7 @@
   <section class="band wrap credits">
     <p class="note">Breaks every so often count hours of driving since the start or since a stop with a break, and skip one that would come less than half an hour before such a stop or the end.</p>
     <p class="note">To go a different way than the one mapped, add a stop on the road you want to take and pick No break, like Edmundston to stay in Canada between Quebec and New Brunswick.</p>
-    <p class="note">This is a weather forecast, not a road report. Before you leave, check your provincial or state 511 service for closures and surface conditions, and look for official weather warnings. Drive times ignore traffic.</p>
+    <p class="note">This is mostly a weather forecast. Road reports show what's reported now, and only in Québec, from <a href="https://www.donneesquebec.ca/recherche/dataset/condition-routiere-hivernale-du-reseau-routier-mtq">Transports Québec</a> (CC BY 4.0), and British Columbia, from <a href="https://www.drivebc.ca/">DriveBC</a> (Open Government Licence – British Columbia). They're faded more than three hours into the drive, since they'll likely have changed by then. Weather warnings come from <a href="https://weather.gc.ca/">Environment and Climate Change Canada</a> and the US <a href="https://www.weather.gov/">National Weather Service</a>. Elsewhere, no road report doesn't mean a clear road: before you leave, check your provincial or state 511 service for closures and surface conditions. Drive times ignore traffic.</p>
     <p class="note">Dark colours mean 4 mm of rain or 1 cm of snow in an hour, any freezing rain, thunderstorms, gusts of 90 km/h, or visibility under 500 m. Light colours start at 0.1 mm of rain, any snow, gusts of 60 km/h, or visibility under 2 km.</p>
     <p class="note">Your stops go to the services that find the places, route and forecast, and stay in this page's link. Weather and place search by <a href="https://open-meteo.com/">Open-Meteo</a> (CC BY 4.0). Routes by <a href="https://project-osrm.org/">OSRM</a> and <a href="https://routing.openstreetmap.de/about.html">FOSSGIS</a>, data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (<a href="https://www.openstreetmap.org/fixthemap">fix the map</a>). Map by <a href="https://openfreemap.org/">OpenFreeMap</a>. Town names from <a href="https://www.geonames.org/">GeoNames</a> (CC BY 4.0).</p>
   </section>
@@ -544,6 +560,199 @@ async function fetchForecast() {
   };
 }
 
+// ---- Road reports: what's reported on the road now, and weather warnings ----
+
+const REPORT_HOURS = 3; // further into the drive, a report of now has likely changed
+const NEAR = 150; // metres from the route for a report to be on it
+const QUEBEC = [-79.8, 44.9, -57.1, 62.6]; // west, south, east, north
+const BRITISH_COLUMBIA = [-139.1, 48.2, -114, 60.1];
+const CANADA = [-141.1, 41.6, -52.6, 83.2];
+const US_ZONE = /^(America\/(New_York|Chicago|Denver|Los_Angeles|Phoenix|Anchorage|Juneau|Sitka|Nome|Yakutat|Metlakatla|Adak|Boise|Detroit|Menominee|Indiana\/\w+|Kentucky\/\w+|North_Dakota\/\w+)|Pacific\/Honolulu)$/;
+const QUEBEC_ROADS = 'https://ws.mapserver.transports.gouv.qc.ca/swtq?service=wfs&version=2.0.0&request=getfeature&typename=ms:conditions_routieres&srsname=EPSG:4326&outputformat=geojson';
+let reports = null; // { route, fetched, loading, roads, warnings, failed }
+
+const overlaps = (a, b) => a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
+const sentenceCase = (text) => text.charAt(0).toUpperCase() + text.slice(1).toLowerCase();
+
+// How far a point is from a line's edge a to b, in metres, and where along it (0 to 1).
+function toEdge(point, a, b) {
+  const across = Math.cos((point[1] * Math.PI) / 180) * 111320;
+  const [ax, ay, bx, by] = [(a[0] - point[0]) * across, (a[1] - point[1]) * 110540, (b[0] - point[0]) * across, (b[1] - point[1]) * 110540];
+  const [dx, dy] = [bx - ax, by - ay];
+  const length = dx * dx + dy * dy;
+  const t = length ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / length)) : 0;
+  return { metres: Math.hypot(ax + t * dx, ay + t * dy), t };
+}
+
+// The route's edges by grid cell, so finding the part nearest a point checks only a few.
+const CELL = 0.05; // degrees, much wider than NEAR
+function edgeIndex(line) {
+  const cells = new Map();
+  for (let i = 0; i < line.length - 1; i++) {
+    const [a, b] = [line[i], line[i + 1]];
+    for (let x = Math.floor(Math.min(a[0], b[0]) / CELL); x <= Math.floor(Math.max(a[0], b[0]) / CELL); x++) {
+      for (let y = Math.floor(Math.min(a[1], b[1]) / CELL); y <= Math.floor(Math.max(a[1], b[1]) / CELL); y++) {
+        const key = `${x},${y}`;
+        if (cells.has(key)) cells.get(key).push(i);
+        else cells.set(key, [i]);
+      }
+    }
+  }
+  return cells;
+}
+
+// Where a point is nearest the route: in seconds from the start, and how far off, in metres.
+function nearRoute(point, { line, times, edges }) {
+  let best = { metres: Infinity, time: 0 };
+  const [cx, cy] = [Math.floor(point[0] / CELL), Math.floor(point[1] / CELL)];
+  for (let x = cx - 1; x <= cx + 1; x++) {
+    for (let y = cy - 1; y <= cy + 1; y++) {
+      for (const i of edges.get(`${x},${y}`) ?? []) {
+        const { metres, t } = toEdge(point, line[i], line[i + 1]);
+        if (metres < best.metres) best = { metres, time: times[i] + (times[i + 1] - times[i]) * t };
+      }
+    }
+  }
+  return best;
+}
+
+// The stretch of the route a report lies along, in seconds from the start, or null.
+// A line counts only where the route follows it for most of its length, not where it crosses.
+function alongRoute(geometry, onRoute) {
+  const { type, coordinates } = geometry ?? {};
+  const points = type === 'Point' ? [coordinates] : type === 'LineString' ? coordinates : type === 'MultiLineString' ? coordinates.flat() : [];
+  const near = points.map((point) => nearRoute(point, onRoute)).filter(({ metres }) => metres < NEAR);
+  if (!near.length || (points.length > 1 && near.length < Math.max(2, points.length / 2))) return null;
+  const times = near.map(({ time }) => time);
+  return [Math.min(...times), Math.max(...times)];
+}
+
+function insidePolygon([x, y], rings) {
+  const inRing = (ring) => {
+    let inside = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [xi, yi] = ring[i];
+      const [xj, yj] = ring[j];
+      if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+  };
+  return inRing(rings[0]) && !rings.slice(1).some(inRing);
+}
+
+function covers({ type, coordinates } = {}, point) {
+  if (type === 'Polygon') return insidePolygon(point, coordinates);
+  if (type === 'MultiPolygon') return coordinates.some((rings) => insidePolygon(point, rings));
+  return false;
+}
+
+// Québec's winter road conditions, per stretch of highway.
+function quebecReport({ properties: p, geometry }) {
+  const surface = p.DescriptionEtatChausseeEN || p.DescriptionEtatChausseeFR || '';
+  const visibility = { Fair: 'reduced visibility', Poor: 'poor visibility' }[p.DescriptionVisibiliteEN];
+  let level = /closed|ferm/i.test(surface) ? 3 : /^bare/i.test(surface) ? 0 : /^partly/i.test(surface) ? 1 : 2;
+  if (visibility) level = Math.max(level, p.DescriptionVisibiliteEN === 'Poor' ? 2 : 1);
+  const since = /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(p.EnVigueurDepuis ?? '') ? fromLocal(p.EnVigueurDepuis.slice(0, 16), 'America/Toronto') : null;
+  return { level, text: [sentenceCase(surface), visibility].filter(Boolean).join(', '), since, geometry };
+}
+
+// DriveBC's events: road conditions, construction and incidents, some of them closures.
+function britishColumbiaReport({ description = '', severity, roads = [], updated, geography }) {
+  const closed = roads.some(({ state }) => state === 'CLOSED');
+  const [first] = description.split(/(?<=\.)\s/);
+  return { level: closed ? 3 : severity === 'MAJOR' ? 2 : 1, closed, text: first.replace(/\.$/, ''), since: Date.parse(updated) / 1000 || null, geometry: geography };
+}
+
+const unixTime = (text) => (text ? Date.parse(text) / 1000 : null);
+
+// Environment Canada's warnings, watches and advisories, by the route points inside them.
+function canadianWarnings(features, samples) {
+  return features
+    .filter(({ properties: p }) => ['warning', 'watch', 'advisory'].includes(p.alert_type) && !['ended', 'cancelled'].includes(p.status_en))
+    .map(({ properties: p, geometry }) => ({
+      name: sentenceCase(p.alert_name_en ?? ''),
+      from: unixTime(p.validity_datetime ?? p.publication_datetime) ?? -Infinity,
+      to: unixTime(p.event_end_datetime ?? p.expiration_datetime) ?? Infinity,
+      samples: new Set(samples.flatMap(({ lat, lon }, i) => (covers(geometry, [lon, lat]) ? [i] : []))),
+    }))
+    .filter(({ name, samples: inside }) => name && inside.size);
+}
+
+async function fetchReports(onRoute, places) {
+  onRoute.edges ??= edgeIndex(onRoute.line);
+  const { line, samples } = onRoute;
+  const box = line.reduce(([w, s, e, n], [lon, lat]) => [Math.min(w, lon), Math.min(s, lat), Math.max(e, lon), Math.max(n, lat)], [180, 90, -180, -90]);
+  const area = [box[0] - 0.05, box[1] - 0.05, box[2] + 0.05, box[3] + 0.05].map((value) => value.toFixed(3)).join(',');
+  const sources = [];
+  if (overlaps(box, QUEBEC)) {
+    sources.push(['Québec', fetchJson(`${QUEBEC_ROADS}&bbox=${area},urn:ogc:def:crs:OGC:1.3:CRS84`, 'Québec road report', 1)
+      .then(({ features = [] }) => ({ roads: features.map(quebecReport) }))]);
+  }
+  if (overlaps(box, BRITISH_COLUMBIA)) {
+    sources.push(['British Columbia', fetchJson(`https://api.open511.gov.bc.ca/events?format=json&status=ACTIVE&limit=500&bbox=${area}`, 'DriveBC', 1)
+      .then(({ events = [] }) => ({ roads: events.map(britishColumbiaReport) }))]);
+  }
+  if (overlaps(box, CANADA)) {
+    sources.push(['Environment Canada', fetchJson(`https://api.weather.gc.ca/collections/weather-alerts/items?f=json&limit=1000&bbox=${area}`, 'weather warning', 1)
+      .then(({ features = [] }) => ({ warnings: canadianWarnings(features, samples) }))]);
+  }
+  // The US weather service answers one point at a time, and only inside the US.
+  const american = samples.flatMap((sample, i) => (US_ZONE.test(places[i]?.zone ?? '') ? [i] : []));
+  if (american.length) {
+    sources.push(['the National Weather Service', Promise.all(american.map(async (i) => {
+      const { lat, lon } = samples[i];
+      const { features = [] } = await fetchJson(`https://api.weather.gov/alerts/active?point=${lat.toFixed(4)},${lon.toFixed(4)}`, 'weather warning', 1);
+      return features.map(({ properties: p }) => ({
+        name: p.event,
+        from: unixTime(p.onset ?? p.effective) ?? -Infinity,
+        to: unixTime(p.ends ?? p.expires) ?? Infinity,
+        samples: new Set([i]),
+      }));
+    })).then((lists) => ({ warnings: lists.flat() }))]);
+  }
+  const results = await Promise.allSettled(sources.map(([, request]) => request));
+  const found = { route: onRoute, fetched: now(), roads: [], warnings: [], failed: [] };
+  results.forEach((result, i) => {
+    if (result.status === 'rejected') found.failed.push(sources[i][0]);
+    else {
+      found.roads.push(...(result.value.roads ?? []));
+      found.warnings.push(...(result.value.warnings ?? []));
+    }
+  });
+  found.roads = found.roads.flatMap((report) => {
+    const span = alongRoute(report.geometry, onRoute);
+    return span ? [{ ...report, span }] : [];
+  });
+  return found;
+}
+
+// Fetch the reports for the route in the background, and draw again when they're here.
+async function loadReports() {
+  const onRoute = route;
+  if (reports?.route === onRoute && (reports.loading || now() - reports.fetched < 600)) return;
+  reports = { route: onRoute, loading: true, roads: [], warnings: [], failed: [] };
+  let found;
+  try {
+    found = await fetchReports(onRoute, forecast.places);
+  } catch {
+    found = { route: onRoute, fetched: now(), roads: [], warnings: [], failed: ['the road report services'] };
+  }
+  if (route !== onRoute) return;
+  reports = found;
+  if (forecast?.route === route) draw();
+}
+
+// What's reported on each point's stretch of road, and the warnings in force when the drive gets there.
+function reportsAt(point, i) {
+  if (reports?.route !== route || reports.loading) return { roads: [], warnings: [] };
+  const { samples, seconds: total } = route;
+  const from = i ? (samples[i - 1].time + samples[i].time) / 2 : 0;
+  const to = i < samples.length - 1 ? (samples[i].time + samples[i + 1].time) / 2 : total;
+  const roads = reports.roads.filter(({ span: [a, b] }) => a <= to && b >= from).sort((a, b) => b.level - a.level || a.span[0] - b.span[0]);
+  const warnings = [...new Set(reports.warnings.filter((w) => w.samples.has(i) && point.at >= w.from && point.at <= w.to).map(({ name }) => name))];
+  return { roads: roads.slice(0, 1), warnings }; // the worst, so a row stays short
+}
+
 // ---- The forecast for a drive ----
 
 const pace = () => Number($('pace').value);
@@ -696,6 +905,28 @@ function drawVerdict(plan) {
     `${distance(route.km)}, ${duration(tripSeconds())}${restBefore(stops.length - 2) ? ' including stops' : timedBreaks().length ? ' including breaks' : ''}`,
     `${coldest === warmest ? coldest : `${coldest} to ${warmest}`} along the way`,
   ].map((sentence) => `${sentence.replace(/\.$/, '')}.`).join(' ');
+  drawReportsNote(plan);
+}
+
+function drawReportsNote({ points }) {
+  if (reports?.route !== route) {
+    $('reports-note').textContent = '';
+    return;
+  }
+  if (reports.loading) {
+    $('reports-note').textContent = 'Checking road reports and weather warnings…';
+    return;
+  }
+  const place = ({ name, km }) => name ?? `the ${distance(km)} mark`;
+  const found = points.map((point, i) => ({ point, ...reportsAt(point, i) }));
+  const closures = [...new Set(found.flatMap(({ roads }) => roads.filter(({ level }) => level === 3).map(({ text }) => text)))];
+  const warnings = new Map();
+  for (const { point, warnings: names } of found) for (const name of names) if (!warnings.has(name)) warnings.set(name, point);
+  const parts = closures.slice(0, 2).map((text) => `<b>Reported closed: ${escapeHtml(text)}.</b>`);
+  if (warnings.size) parts.push(`${[...warnings].map(([name, point], i) => `${escapeHtml(i ? name.toLowerCase() : name)} near ${escapeHtml(place(point))}`).join(', ')}.`);
+  if (reports.failed.length) parts.push(`Couldn't get reports from ${escapeHtml(reports.failed.join(' or '))}.`);
+  parts.push('Road reports cover only Québec and British Columbia so far.');
+  $('reports-note').innerHTML = parts.join(' ');
 }
 
 function drawRoutes() {
@@ -794,12 +1025,18 @@ function drawItinerary({ points }) {
     const rests = (middle && stops[stop].rest ? pauseRow('Stop', at, stops[stop].rest * 60, zone) : '')
       + pauses.map((from) => pauseRow('Break', from, breakLength(), zone)).join('');
     const title = name ? `Near ${name}` : `${distance(km)} in`;
+    const found = reportsAt(point, i);
+    const stale = at > now() + REPORT_HOURS * HOUR ? ' stale' : '';
+    const reported = found.roads.map(({ level, text, since }) => {
+      const when = since ? `Reported ${day(since, zone) === day(now(), zone) ? '' : `${day(since, zone)} `}${shortClock(since, zone)}: ` : 'Reported now: ';
+      return `<span class="report${stale}" style="--r: var(--${level ? `report${level}` : 'clear'})">${escapeHtml(when + text)}</span>`;
+    }).join('') + found.warnings.map((warning) => `<span class="warn">⚠︎ ${escapeHtml(warning)}</span>`).join('');
     return `<li data-index="${i}" style="--c: ${colour(weather)}">
       <time>${escapeHtml(shortClock(at, zone))}${notes.length ? `<small>${escapeHtml(notes.join(' '))}</small>` : ''}</time>
       <div class="road${stop === null ? '' : ' major'}"></div>
       <svg class="icon" aria-hidden="true"><use href="#${iconFor(weather)}"/></svg>
       <div class="place">${stop === null ? `<b>${escapeHtml(title)}</b>` : `<b class="major">${escapeHtml(stops[stop].name)}</b>`}
-        <span>${escapeHtml(details(weather))}</span></div>
+        <span>${escapeHtml(details(weather))}</span>${reported}</div>
       <div class="temp">${degrees(weather.temperature)}${Math.abs(weather.feelsLike - weather.temperature) >= 3 ? `<small>feels ${degrees(weather.feelsLike)}</small>` : ''}</div>
     </li>${rests}`;
   }).join('');
@@ -869,20 +1106,34 @@ function paintRoute() {
   }));
   const others = routes.map((option, index) => ({ type: 'Feature', properties: { index }, geometry: { type: 'LineString', coordinates: option.line } }))
     .filter((_, index) => routes[index] !== route);
+  const reported = (reports?.route === route ? reports.roads : [])
+    .filter(({ level, geometry }) => level && ['Point', 'LineString', 'MultiLineString'].includes(geometry?.type))
+    .map(({ level, geometry }) => ({ type: 'Feature', properties: { colour: resolve(`var(--report${level})`) }, geometry }));
+  $('map-key').hidden = !reported.length;
 
   if (map.getSource('route')) {
     map.getSource('others').setData(collection(others));
     map.getSource('route').setData(collection(pieces));
     map.getSource('points').setData(collection(points));
+    map.getSource('reports').setData(collection(reported));
   } else {
     const outline = resolve('var(--fg)');
     const layout = { 'line-cap': 'round', 'line-join': 'round' };
     map.addSource('others', { type: 'geojson', data: collection(others) });
     map.addSource('route', { type: 'geojson', data: collection(pieces) });
     map.addSource('points', { type: 'geojson', data: collection(points) });
+    map.addSource('reports', { type: 'geojson', data: collection(reported) });
     map.addLayer({ id: 'others', type: 'line', source: 'others', layout, paint: { 'line-color': resolve('var(--muted)'), 'line-width': 5, 'line-opacity': 0.7 } });
     map.addLayer({ id: 'outline', type: 'line', source: 'route', layout, paint: { 'line-color': outline, 'line-width': 9 } });
     map.addLayer({ id: 'route', type: 'line', source: 'route', layout, paint: { 'line-color': ['get', 'colour'], 'line-width': 6 } });
+    map.addLayer({
+      id: 'reported', type: 'line', source: 'reports', filter: ['!=', ['geometry-type'], 'Point'],
+      layout, paint: { 'line-color': ['get', 'colour'], 'line-width': 3, 'line-offset': 8, 'line-dasharray': [2, 1.5] },
+    });
+    map.addLayer({
+      id: 'reported-points', type: 'circle', source: 'reports', filter: ['==', ['geometry-type'], 'Point'],
+      paint: { 'circle-radius': 6, 'circle-color': ['get', 'colour'], 'circle-stroke-color': outline, 'circle-stroke-width': 2 },
+    });
     map.addLayer({
       id: 'points', type: 'circle', source: 'points',
       paint: { 'circle-radius': ['case', ['get', 'stop'], 8, 5.5], 'circle-color': ['get', 'colour'], 'circle-stroke-color': outline, 'circle-stroke-width': ['case', ['get', 'stop'], 3, 1.5] },
@@ -965,6 +1216,7 @@ async function check() {
     const found = await fetchForecast();
     if (id !== latestCheck) return;
     forecast = found;
+    loadReports(); // in the background; draws again when they're here
     draw();
     showSelectedColumn();
   } catch (error) {
