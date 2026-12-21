@@ -155,13 +155,13 @@ export function eventReport(item, time) {
   if (!geometry || !first) return null;
   // Work on a schedule ("Nightly Construction ...") is marked a full closure
   // for the whole project, day and night, so it's only ever a minor report.
-  // A ramp's closure isn't the highway's, though the ramp runs beside it.
+  // A ramp's or an HOV lane's closure isn't the highway's, though it runs beside it.
   // A schedule that says "Active all day" is no schedule: it's in force.
   const schedule = [item.Recurrence, item.RecurrenceSchedules].flat().filter(Boolean).map((part) => (typeof part === 'string' ? part : JSON.stringify(part))).join(' ').trim();
   const recurring = Boolean(schedule) && !/^none$/i.test(schedule) && !/active all day/i.test(schedule);
   const scheduled = recurring || /^(nightly|daily|overnight|weekend|weekday|weekly)\b/i.test(first);
-  const ramp = /\b(on|off)[- ]?ramp\b|\bramp\b/i.test(first);
-  const closed = item.IsFullClosure === true && !scheduled && !ramp;
+  const partOfRoad = /\b(on|off)?ramp\b|\bHOV\b/i.test(first);
+  const closed = item.IsFullClosure === true && !scheduled && !partOfRoad;
   const major = !scheduled && (item.IsFullClosure === true || /major|high|severe/i.test(item.Severity ?? '') || item.EventType === 'closures');
   return { level: closed ? 3 : major ? 2 : 1, closed, text: first.replace(/\.$/, ''), since: unix(item.LastUpdated) ?? start, geometry };
 }

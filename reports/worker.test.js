@@ -146,6 +146,8 @@ test('reads events in force now, closures worst', () => {
   assert.deepEqual([nightly.level, nightly.closed], [1, false]);
   const ramp = eventReport({ ...base, Description: 'Closure on HWY 401 Eastbound Off-ramp at Exit 615.', EventType: 'closures', IsFullClosure: true }, NOW);
   assert.deepEqual([ramp.level, ramp.closed], [2, false]);
+  const hov = eventReport({ ...base, Description: 'Collision on QEW Toronto bound HOV at BRONTE ROAD, Oakville.', EventType: 'accidentsAndIncidents', IsFullClosure: true }, NOW);
+  assert.deepEqual([hov.level, hov.closed], [2, false], 'one lane, not the highway');
   const recurring = eventReport({ ...base, EventType: 'closures', IsFullClosure: true, RecurrenceSchedules: 'Mon-Fri 22:00-05:00' }, NOW);
   assert.deepEqual([recurring.level, recurring.closed], [1, false]);
   const allDay = eventReport({ ...base, EventType: 'closures', IsFullClosure: true, Recurrence: '<b>Mon, Tue, Wed, Thu, Fri, Sat, Sun:</b><br/>Active all day<br/><br/>' }, NOW);
