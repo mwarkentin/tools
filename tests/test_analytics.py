@@ -1,6 +1,7 @@
 """What analytics.js sends to Counterscale: one page view per page, with its
-path and the referring site's origin, nothing typed into a tool, nothing
-from tools that opt out and nothing off the production site.
+path and the referring site's origin, the listed actions of a tool, nothing
+typed into a tool, nothing from tools that opt out and nothing off the
+production site.
 
 These tests serve the built site at https://tools.michaelwarkentin.com with
 Playwright's page.route, point analytics.js at a fake Counterscale and keep
@@ -19,7 +20,7 @@ from urllib.parse import parse_qsl, urlparse
 import pytest
 from playwright.sync_api import Page, Route
 
-from common import BASE_URL
+from common import BASE_URL, ROOT
 
 COUNTERSCALE = "https://counterscale.test"
 TRACKER = "https://cdn.jsdelivr.net/npm/@counterscale/tracker@*/**"
@@ -132,6 +133,52 @@ def test_home_page_and_colophon_count_and_moves_within_the_site_have_no_referrer
     assert [(view["p"], view["r"]) for view in views] == [("/", ""), ("/cron-explainer", ""), ("/colophon", "")]
     assert not [url for url in counterscale.requests if SECRET in url]
     assert errors == []
+
+
+def do(page: Page, *actions: str) -> None:
+    page.evaluate("names => names.forEach((detail) => dispatchEvent(new CustomEvent('tool-action', { detail })))", list(actions))
+
+
+def test_listed_actions_count_once_a_page_on_a_site_of_their_own(page: Page, production, counterscale, errors):
+    held: list[Route] = []
+    page.route(TRACKER, lambda route: held.append(route))
+    page.goto(f"{production}/road-trip-weather?q={SECRET}", referer=f"https://news.example/item?id={SECRET}")
+    do(page, "trip-checked", SECRET, "trip-checked")  # before the tracker is here
+    for _ in range(100):
+        if held:
+            break
+        page.wait_for_timeout(50)
+    held[0].fallback()
+    counterscale.wait_for(page, 2)
+    do(page, "trip-checked", f"road-changed/{SECRET}", "road-changed")
+    views = counterscale.wait_for(page, 3)
+
+    assert [view for view in views if view["sid"] == "tools"] == [
+        {"sid": "tools", "h": BASE_URL, "p": "/road-trip-weather", "r": "https://news.example", "ht": "1"}
+    ]
+    assert [view for view in views if view["sid"] != "tools"] == [
+        {"sid": "tools-actions", "h": BASE_URL, "p": f"/road-trip-weather/{action}", "r": "", "ht": "1"}
+        for action in ("trip-checked", "road-changed")
+    ]
+    assert not [url for url in counterscale.requests if SECRET in url]
+    assert errors == []
+
+
+def test_a_tool_with_no_listed_actions_counts_none(page: Page, production, counterscale):
+    page.goto(f"{production}/k8s-quantity")
+    counterscale.wait_for(page)
+    do(page, "trip-checked")
+    page.wait_for_timeout(300)
+    assert [view["sid"] for view in counterscale.page_views()] == ["tools"]
+
+
+def test_road_trip_weather_reports_exactly_the_actions_listed():
+    listed = re.search(r"'/road-trip-weather': \[(.*?)\n    \]", (ROOT / "analytics.js").read_text("utf-8"), re.S)[1]
+    names = set(re.findall(r"^\s*'([a-z-]+)'", listed, re.M))
+    tool = (ROOT / "road-trip-weather.html").read_text("utf-8")
+    counted = set(re.findall(r"(?:countAction|check)\('([a-z-]+)'\)", tool))
+    counted |= set(re.findall(r"'([a-z-]+-failed)'", tool))
+    assert names == counted
 
 
 def test_log_prettifier_counts_nothing(page: Page, production, counterscale):

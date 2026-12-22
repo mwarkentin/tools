@@ -139,6 +139,14 @@ network access.
   command), and keep it on the version the Counterscale install runs.
   `tests/test_analytics.py` types a marker into a tool and fails if it
   reaches Counterscale.
+- `analytics.js` also counts a few actions, such as a trip being checked in
+  Road trip weather. A tool reports one with
+  `dispatchEvent(new CustomEvent('tool-action', { detail: 'trip-checked' }))`,
+  and only a name listed for that tool in `ACTIONS` is sent, at most once per
+  page load, as a view of `/road-trip-weather/trip-checked` on a Counterscale
+  site of its own, `tools-actions`, so page views stay as they are. A name
+  says only that something happened: never add a place, a time, a number or
+  anything typed to one, and never build one from input.
 
 ## APIs that work from the browser
 
