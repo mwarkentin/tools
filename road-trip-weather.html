@@ -421,22 +421,27 @@ function nearestPlace(lat, lon, cityBias = 3) {
 
 // ---- Services ----
 
+// Counts that something was done, never with what: analytics.js sends only the names it lists.
+const countAction = (name) => dispatchEvent(new CustomEvent('tool-action', { detail: name }));
+const FAILURES = { 'place search': 'place-search-failed', routing: 'routing-failed', weather: 'forecast-failed' };
+
 // These are free services that sometimes stall, so give up after 12 seconds and try once more.
 async function fetchJson(url, service, attempts = 2) {
   const retry = () => fetchJson(url, service, attempts - 1);
+  const failure = (message) => Object.assign(new Error(message), { service });
   let response;
   try {
     response = await fetch(url, { signal: AbortSignal.timeout(12000) });
   } catch {
     if (attempts > 1) return retry();
-    throw new Error(`Couldn't reach the ${service} service. Check your connection, or whether something is blocking it, and try again.`);
+    throw failure(`Couldn't reach the ${service} service. Check your connection, or whether something is blocking it, and try again.`);
   }
   if (response.status >= 500 && attempts > 1) return retry();
   const body = await response.json().catch(() => null);
   if (response.ok && body) return body;
   if (['NoRoute', 'NoSegment'].includes(body?.code)) throw new Error('There is no road route between those places.');
-  if (response.status === 429) throw new Error(`The ${service} service is busy. Wait a minute and try again.`);
-  throw new Error(`The ${service} service returned an error (${response.status}). Try again in a few minutes.`);
+  if (response.status === 429) throw failure(`The ${service} service is busy. Wait a minute and try again.`);
+  throw failure(`The ${service} service returned an error (${response.status}). Try again in a few minutes.`);
 }
 
 // Places are listed by country, the trip's own first, nearest first within
@@ -805,6 +810,7 @@ async function loadReports() {
   } catch {
     found = { route: onRoute, fetched: now(), roads: [], warnings: [], failed: ['the road report services'], covered: [] };
   }
+  if (found.failed.length) countAction('road-reports-failed');
   if (route !== onRoute) return;
   reports = found;
   if (forecast?.route === route) draw();
@@ -1015,6 +1021,7 @@ function drawRoutes() {
 function chooseRoute(index) {
   if (!routes[index] || routes[index] === route) return;
   [routeChoice, route, forecast] = [index, routes[index], null];
+  countAction('road-changed');
   check();
 }
 
@@ -1267,7 +1274,7 @@ async function resolveStops() {
 }
 
 let latestCheck = 0;
-async function check() {
+async function check(action) {
   const id = ++latestCheck;
   closeLists();
   $('check').disabled = true;
@@ -1293,7 +1300,9 @@ async function check() {
     loadReports(); // in the background; draws again when they're here
     draw();
     showSelectedColumn();
+    if (action) countAction(action);
   } catch (error) {
+    if (error.service in FAILURES) countAction(FAILURES[error.service]);
     if (id !== latestCheck) return;
     $('results').hidden = true;
     setStatus(error.message);
@@ -1425,6 +1434,7 @@ async function suggest(stop, text) {
   try {
     found = await searchPlaces(text, stop);
   } catch (error) {
+    countAction('place-search-failed');
     if (id === latestSearch) setStatus(error.message);
     return;
   }
@@ -1526,13 +1536,17 @@ $('depart').addEventListener('change', ({ target }) => {
 $('pace').addEventListener('change', update);
 $('break-every').addEventListener('change', ({ target }) => {
   $('break-length').disabled = !Number(target.value);
+  countAction('breaks-changed');
   update();
 });
-$('break-length').addEventListener('change', update);
+$('break-length').addEventListener('change', () => {
+  countAction('breaks-changed');
+  update();
+});
 $('units').addEventListener('change', update);
 $('trip').addEventListener('submit', (event) => {
   event.preventDefault();
-  check();
+  check('trip-checked');
 });
 
 $('grid').addEventListener('click', ({ target }) => {
@@ -1552,6 +1566,7 @@ $('route-options').addEventListener('click', ({ target }) => {
 
 $('better').addEventListener('click', ({ currentTarget }) => {
   setDepart(Number(currentTarget.dataset.time));
+  countAction('suggested-departure-used');
   update();
   showSelectedColumn();
 });
@@ -1585,7 +1600,7 @@ const hasTrip = restore(location.hash.slice(1)) || restore(stored);
 drawStops();
 setDepart(depart > now() ? depart : Math.ceil(now() / HOUR) * HOUR);
 // The example trip waits for the button, so just opening the page calls nothing.
-if (hasTrip) check();
+if (hasTrip) check('trip-opened');
 </script>
 
 <!--

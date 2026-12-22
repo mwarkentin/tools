@@ -568,3 +568,63 @@ def test_asks_the_live_worker_by_default(page: Page, site_url, requests):
     expect(page.locator("#reports-note")).to_have_text("Road reports cover only Québec, British Columbia and Ontario so far. Those for Ontario come from Ontario 511.")
     assert asked == ["https://roads.michaelwarkentin.com/reports?bbox=-79.449,43.656,-73.538,45.559"]
     assert "roads.test" not in requests
+
+
+@pytest.fixture
+def actions(page: Page):
+    """Reads what the page has reported for analytics.js to count."""
+    page.add_init_script("window.sawActions = []; addEventListener('tool-action', ({ detail }) => sawActions.push(detail))")
+    return lambda: page.evaluate("sawActions")
+
+
+def test_reports_what_was_done_but_not_with_what(page: Page, site_url, requests, actions):
+    reply = {"code": "Ok", "routes": [road(THROUGH_MAINE, 8.5), road(THROUGH_EDMUNDSTON, 9.75)]}
+    fake(page, "router.project-osrm.org", lambda url: reply)
+    page.goto(site_url + trip(SAINT_HYACINTHE, SAINT_JOHN))
+    expect(page.locator("#route-options button")).to_have_count(2)
+    expect(page.locator("#check")).to_be_enabled()
+    page.locator("#route-options button").nth(1).click()
+    expect(page.locator("#check")).to_be_enabled()
+    page.select_option("#break-every", "90")
+    page.click("#check")
+    expect(page.locator("#check")).to_be_enabled()
+    page.wait_for_function("document.querySelector('#headline').textContent")
+    assert actions() == ["trip-opened", "road-changed", "breaks-changed", "trip-checked"]
+
+
+def test_reports_using_the_suggested_departure(page: Page, site_url, requests, actions):
+    page.goto(site_url + trip(TORONTO, MONTREAL))
+    page.click("#better")
+    expect(page.locator("#depart")).to_have_value("2026-12-20T15:00")
+    assert actions() == ["trip-opened", "suggested-departure-used"]
+
+
+@pytest.mark.parametrize(
+    ("hosts", "action"),
+    [
+        (["router.project-osrm.org", "routing.openstreetmap.de"], "routing-failed"),
+        (["api.open-meteo.com"], "forecast-failed"),
+        (["geocoding-api.open-meteo.com"], "place-search-failed"),
+        (["api.weather.gc.ca"], "road-reports-failed"),
+    ],
+)
+def test_reports_which_kind_of_service_failed(page: Page, site_url, requests, actions, hosts, action):
+    for host in hosts:
+        fake(page, host, lambda url: 503)
+    page.goto(site_url + trip(TORONTO, MONTREAL))
+    expect(page.locator("#check")).to_be_enabled()
+    if action == "place-search-failed":
+        page.fill("#stop-1", "Saint John")
+        expect(page.locator("#status")).to_contain_text("place search service returned an error")
+    page.wait_for_function("document.querySelector('#status').textContent || !document.querySelector('#reports-note').textContent.startsWith('Checking')")
+    seen = actions()
+    assert action in seen
+    assert ("trip-opened" in seen) == (action not in ("routing-failed", "forecast-failed"))
+
+
+def test_a_place_that_does_not_exist_is_not_a_failed_service(page: Page, site_url, requests, actions):
+    page.goto(f"{site_url}/road-trip-weather")
+    page.fill("#stop-1", "Nowhereville")
+    page.click("#check")
+    expect(page.locator("#status")).to_contain_text("Couldn't find “Nowhereville”")
+    assert actions() == []
