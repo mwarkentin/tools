@@ -22,7 +22,7 @@ them. The code lives in
 
 ## Travel
 
-- [Road trip weather](https://tools.michaelwarkentin.com/road-trip-weather): see the forecast along a driving route for the time you'll reach each place, compare departure times, and save trips for later
+- [Road trip weather](https://tools.michaelwarkentin.com/road-trip-weather): see the forecast along a driving route for the time you'll reach each place, compare departure times, save trips for later, and see what's left of one on the way
 
 ## macOS
 
