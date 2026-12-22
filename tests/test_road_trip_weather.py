@@ -548,6 +548,18 @@ def test_shows_511_reports_from_the_worker(page: Page, site_url, requests):
     assert asked == [f"{WORKER}/reports?bbox=-79.449,43.656,-73.538,45.559"]
 
 
+def test_a_closure_says_so_even_when_its_text_does_not(page: Page, site_url, requests):
+    [there] = along(TORONTO, MONTREAL, 20, 20)
+    closure = {
+        "level": 3, "closed": True, "text": "Caution on HWY-3A Both Directions Near Cypress Creek",
+        "since": datetime(2026, 12, 20, 13, 30, tzinfo=timezone.utc).timestamp(),
+        "geometry": {"type": "Point", "coordinates": there},
+    }
+    fake(page, "roads.test", lambda url: worker_reply([closure], covered=[ONTARIO]))
+    page.goto(site_url + with_worker(trip(TORONTO, MONTREAL)))
+    expect(page.locator("#itinerary .report")).to_have_text(["Reported closed 8:30 AM: Caution on HWY-3A Both Directions Near Cypress Creek"])
+
+
 def test_says_which_511_sites_could_not_be_had(page: Page, site_url, requests):
     sources = [{"id": "on", "name": "Ontario 511", "ok": False}]
     fake(page, "roads.test", lambda url: worker_reply(sources=sources))

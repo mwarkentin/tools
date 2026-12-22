@@ -146,6 +146,9 @@ test('reads events in force now, closures worst', () => {
   assert.deepEqual([nightly.level, nightly.closed], [1, false]);
   const ramp = eventReport({ ...base, Description: 'Closure on HWY 401 Eastbound Off-ramp at Exit 615.', EventType: 'closures', IsFullClosure: true }, NOW);
   assert.deepEqual([ramp.level, ramp.closed], [2, false]);
+  const read = (Description) => eventReport({ ...base, Description }, NOW).text;
+  assert.equal(read('Bridge closed, 2 km east of Highway 75 at Red River in St. Adolphe. Use Highway 210.'), 'Bridge closed, 2 km east of Highway 75 at Red River in St. Adolphe');
+  assert.equal(read('Caution on  HWY-3A Both Directions Near Cypress Creek. All lanes closed.'), 'Caution on HWY-3A Both Directions Near Cypress Creek');
   const hov = eventReport({ ...base, Description: 'Collision on QEW Toronto bound HOV at BRONTE ROAD, Oakville.', EventType: 'accidentsAndIncidents', IsFullClosure: true }, NOW);
   assert.deepEqual([hov.level, hov.closed], [2, false], 'one lane, not the highway');
   const recurring = eventReport({ ...base, EventType: 'closures', IsFullClosure: true, RecurrenceSchedules: 'Mon-Fri 22:00-05:00' }, NOW);
