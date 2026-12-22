@@ -9,6 +9,10 @@ Cloudflare Worker with only static assets (`site/`, see `site/README.md`).
 - `*.html` at the top level: one file per tool. The filename is the URL:
   `foo.html` is served at `/foo`.
 - `README.md`: the tool list. The build turns it into `index.html`.
+- `<tool>-sw.js`: a tool's service worker, published as it is. Only Road trip
+  weather has one, for roads with no signal; it's registered for that tool's
+  address alone, so keep it from touching any other. See Road trip weather
+  with no signal in `site/README.md`.
 - `footer.js`: shared footer the build adds to every tool. Once `TIP_URL`
   holds the Stripe Payment Link, the footer and the header of the home page
   and colophon link to it as "Tip jar", tagged with

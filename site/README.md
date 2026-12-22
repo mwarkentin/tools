@@ -45,8 +45,21 @@ the build copies to the site's root:
   linking it.
 
 To change the icon, edit `scripts/draw_icons.py` and run
-`uv run scripts/draw_icons.py`, then commit the files it writes. There's no
-service worker, so the site still needs a connection.
+`uv run scripts/draw_icons.py`, then commit the files it writes. The site
+needs a connection, apart from Road trip weather (below).
+
+## Road trip weather with no signal
+
+`road-trip-weather-sw.js` is a service worker that keeps that one page, its
+footer and its map library on the device, so it opens on a road with no
+signal. The page registers it after a route has been checked, with its own
+address as the scope, so no other tool ever goes through it.
+
+The page still comes from the network first, so a deploy shows up on the next
+load, and the kept copy answers only if the network fails or takes over four
+seconds. If the worker itself ever misbehaves, deploy one that does nothing
+but `registration.unregister()` at the same address; deleting the file leaves
+it running where it's installed.
 
 ## Previews
 
