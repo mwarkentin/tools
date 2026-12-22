@@ -131,7 +131,8 @@
   #facts { margin-top: 8px; max-width: 62ch; }
   #better { margin-top: 12px; height: auto; min-height: 46px; padding: 8px 14px; text-align: left; }
   #before { margin-top: 8px; }
-  #saving { margin-top: 12px; }
+  #saving, #driving .buttons { margin-top: 12px; }
+  #driving .note { margin-top: 8px; }
   #save[aria-disabled="true"] { opacity: 0.65; cursor: default; }
   #save-note { margin-top: 6px; }
   #save-note:empty { display: none; }
@@ -320,7 +321,15 @@
         <p id="before" class="note" hidden></p>
         <p id="reports-note" class="note" aria-live="polite"></p>
         <button type="button" class="plain" id="better" hidden></button>
+        <div id="driving" hidden>
+          <p id="progress" class="note"></p>
+          <div class="buttons">
+            <button type="button" class="plain" id="refresh">Update</button>
+            <button type="button" class="plain" id="end">End trip</button>
+          </div>
+        </div>
         <div class="buttons" id="saving">
+          <button type="button" class="plain" id="leave">I've left</button>
           <button type="button" class="plain" id="save">Save this trip</button>
           <button type="button" class="plain" id="save-new" hidden>Save as a new trip</button>
         </div>
@@ -365,6 +374,7 @@
     <p class="note">To go a different way than the one mapped, add a stop on the road you want to take and pick No break, like Edmundston to stay in Canada between Quebec and New Brunswick.</p>
     <p class="note">This is mostly a weather forecast. Road reports show what's reported now, and only in some places: Québec, from <a href="https://www.donneesquebec.ca/recherche/dataset/condition-routiere-hivernale-du-reseau-routier-mtq">Transports Québec</a> (CC BY 4.0), British Columbia, from <a href="https://www.drivebc.ca/">DriveBC</a> (Open Government Licence – British Columbia), and the other provinces and states named under the verdict, from their own 511 services through this site's server. They're faded more than three hours into the drive, since they'll likely have changed by then. Weather warnings come from <a href="https://weather.gc.ca/">Environment and Climate Change Canada</a> and the US <a href="https://www.weather.gov/">National Weather Service</a>. Elsewhere, no road report doesn't mean a clear road: before you leave, check your provincial or state 511 service for closures and surface conditions. Drive times ignore traffic.</p>
     <p class="note">Dark colours mean 4 mm of rain or 1 cm of snow in an hour, any freezing rain, thunderstorms, gusts of 90 km/h, or visibility under 500 m. Light colours start at 0.1 mm of rain, any snow, gusts of 60 km/h, or visibility under 2 km.</p>
+    <p class="note">Once you've left, your location is matched to the route on your device and never sent anywhere. The page can only update while it's open, so leave it to a passenger or a rest stop.</p>
     <p class="note">Your stops go to the services that find the places, route and forecast, and stay in this page's link and, for a saved trip, in this browser. Weather and place search by <a href="https://open-meteo.com/">Open-Meteo</a> (CC BY 4.0). Routes by <a href="https://project-osrm.org/">OSRM</a> and <a href="https://routing.openstreetmap.de/about.html">FOSSGIS</a>, data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (<a href="https://www.openstreetmap.org/fixthemap">fix the map</a>). Map by <a href="https://openfreemap.org/">OpenFreeMap</a>. Town names from <a href="https://www.geonames.org/">GeoNames</a> (CC BY 4.0).</p>
   </section>
 </main>
@@ -393,6 +403,7 @@ let routes = []; // the router's suggestions, fastest first
 let routeChoice = 0;
 let route = null; // routes[routeChoice]
 let forecast = null;
+let drive = null; // the trip under way, if it's the one on the page (see On the road)
 let drawn = null; // the plan on the page; its worst is null when there's no forecast for it
 
 const escapeHtml = (text) => String(text).replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
@@ -855,13 +866,11 @@ async function loadReports() {
 }
 
 // What's reported on each point's stretch of road, and the warnings in force when the drive gets there.
-function reportsAt(point, i) {
+function reportsAt(point) {
   if (reports?.route !== route || reports.loading) return { roads: [], warnings: [] };
-  const { samples, seconds: total } = route;
-  const from = i ? (samples[i - 1].time + samples[i].time) / 2 : 0;
-  const to = i < samples.length - 1 ? (samples[i].time + samples[i + 1].time) / 2 : total;
+  const [from, to] = [point.start * route.seconds, point.end * route.seconds];
   const roads = reports.roads.filter(({ span: [a, b] }) => a <= to && b >= from).sort((a, b) => b.level - a.level || a.span[0] - b.span[0]);
-  const warnings = [...new Set(reports.warnings.filter((w) => w.samples.has(i) && point.at >= w.from && point.at <= w.to).map(({ name }) => name))];
+  const warnings = [...new Set(reports.warnings.filter((w) => w.samples.has(point.index) && point.at >= w.from && point.at <= w.to).map(({ name }) => name))];
   return { roads: roads.slice(0, 1), warnings }; // the worst, so a row stays short
 }
 
@@ -963,29 +972,32 @@ const beyondForecast = (arrive, zone) => toLocal(arrive + HOUR, zone).slice(0, 1
 const forecastDay = (arrive, zone) => day(Math.max(arrive + HOUR - FORECAST_DAYS * 86400, now() + 86400), zone);
 
 // When a drive leaving at a given time gets to each point, and takes its breaks.
-function timeline(time) {
-  const { samples, seconds } = route;
+// Under way, position is where it has got to: the points still ahead, and how late it is.
+function timeline(time, position = null) {
+  const { seconds } = route;
+  const samples = position?.points ?? route.samples.map((sample, index) => ({ ...sample, index }));
+  const late = (at) => (position ? Math.max(now(), at + position.delay) : at);
   const breaks = timedBreaks();
   return samples.map((sample, i) => {
     const taken = breaks.filter((at) => at < sample.time - 0.01).length;
-    const at = time + sample.time * pace() + restBefore(sample.leg) + taken * breakLength();
+    const at = sample.here ? now() : late(time + sample.time * pace() + restBefore(sample.leg) + taken * breakLength());
     // The breaks between this point and the next, as the times they start.
     const pauses = breaks.flatMap((b, k) => {
       if (b < sample.time - 0.01 || samples[i + 1]?.time <= b + 0.01) return [];
-      return [time + b * pace() + restBefore(route.legEnds.findIndex((end) => end > b)) + k * breakLength()];
-    });
+      return [late(time + b * pace() + restBefore(route.legEnds.findIndex((end) => end > b)) + k * breakLength())];
+    }).filter((from) => !position || from > now()); // one already started may be over
     // Only the forecast knows the time zone between stops; without it, use the last stop's.
-    const zone = forecast?.route === route ? forecast.places[i].zone : stops[sample.stop ?? sample.leg].zone;
+    const zone = forecast?.route === route ? forecast.places[sample.index].zone : stops[sample.stop ?? sample.leg].zone;
     // Each point stands for the road halfway to its neighbours.
-    const start = i ? (samples[i - 1].time + sample.time) / 2 / seconds : 0;
+    const start = i ? (samples[i - 1].time + sample.time) / 2 / seconds : sample.time / seconds;
     const end = i < samples.length - 1 ? (sample.time + samples[i + 1].time) / 2 / seconds : 1;
     return { ...sample, at, pauses, zone, start, end };
   });
 }
 
 // Everything about leaving at a given time, or null if the forecast doesn't reach that far.
-function planDrive(time) {
-  const points = timeline(time).map((point, i) => ({ ...point, weather: weatherAt(forecast.places[i], point.at) }));
+function planDrive(time, position = null) {
+  const points = timeline(time, position).map((point) => ({ ...point, weather: weatherAt(forecast.places[point.index], point.at) }));
   if (points.some(({ weather }) => !weather)) return null;
   const trouble = points.reduce((total, { start, end, weather }) => total + (end - start) * [0, 1, 4][weather.level], 0);
   const worst = points.reduce((a, b) => {
@@ -993,6 +1005,79 @@ function planDrive(time) {
     return ORDER.indexOf(b.weather.kind) < ORDER.indexOf(a.weather.kind) ? b : a;
   });
   return { time, points, trouble, worst: worst.weather };
+}
+
+// ---- On the road: { trip, from, delay, fix, problem, left, arrive, data } ----
+// Leaving is at `depart`. fix is where the device last was, { lat, lon,
+// accuracy, at }, which stays on it, and delay how many seconds behind (or,
+// under zero, ahead of) the schedule from then that puts the drive.
+
+const OFF_ROUTE = 5000; // metres; further than this isn't on it, or in a town it passes
+const SLACK = 1200; // seconds before or after a stop or break when it may or may not have been taken
+
+const originKey = () => `${stops[0].lat},${stops[0].lon}`;
+
+// When the drive gets to a time along the route if nothing holds it up, having
+// taken the stops and breaks up to there, or up to slack seconds past it.
+function scheduled(time, slack = 0) {
+  const taken = (at) => at < time + slack - 0.01;
+  const rests = route.legEnds.slice(0, -1).reduce((total, end, leg) => total + (taken(end) ? stops[leg + 1].rest * 60 : 0), 0);
+  return depart + time * pace() + rests + timedBreaks().filter(taken).length * breakLength();
+}
+
+// How far along the clock says it is: the furthest it could be by then.
+function progressAt(at) {
+  let [low, high] = [0, route.seconds];
+  for (let i = 0; i < 40; i++) {
+    const middle = (low + high) / 2;
+    if (scheduled(middle) + drive.delay <= at) low = middle;
+    else high = middle;
+  }
+  return high;
+}
+
+// The part of the route nearest a place. A route can use one road both ways,
+// so of the parts about as near, take the one nearest where the clock says.
+function placeOnRoute({ lat, lon, at }) {
+  const { line, times } = route;
+  const expected = progressAt(at);
+  const edges = line.slice(1).map((end, i) => {
+    const { metres, t } = toEdge([lon, lat], line[i], end);
+    return { metres, time: times[i] + (times[i + 1] - times[i]) * t };
+  });
+  const nearest = edges.reduce((least, { metres }) => Math.min(least, metres), Infinity);
+  return edges.filter(({ metres }) => metres <= nearest + 500)
+    .reduce((a, b) => (Math.abs(b.time - expected) < Math.abs(a.time - expected) ? b : a));
+}
+
+// Where the drive has got to, and the points still ahead of it.
+function whereNow() {
+  const { fix } = drive;
+  let time = null;
+  let off = null;
+  if (fix) {
+    const place = placeOnRoute(fix);
+    if (place.metres <= Math.max(OFF_ROUTE, fix.accuracy)) {
+      time = place.time;
+      // Beside a stop or break there's no telling how much of it is over, so
+      // change the delay only as far as being here now needs.
+      const most = fix.at - scheduled(time, -SLACK);
+      const least = fix.at - scheduled(time, SLACK);
+      drive.delay = Math.min(Math.max(drive.delay, least), most);
+    } else off = place.metres / 1000;
+  }
+  const located = time !== null;
+  if (!located || now() - fix.at > 120) time = Math.max(time ?? 0, progressAt(now()));
+
+  const { samples, legEnds, line, times, distances, seconds } = route;
+  const arrived = time > seconds - 180;
+  const all = samples.map((sample, index) => ({ ...sample, index }));
+  if (arrived) return { located, off, arrived, delay: drive.delay, points: [all.at(-1)] };
+  const at = Math.max(0, times.findIndex((t) => t >= time - 0.01));
+  const [lon, lat] = line[at];
+  const { index } = all.reduce((a, b) => (Math.abs(b.time - time) < Math.abs(a.time - time) ? b : a));
+  const here = { here: true, time, leg: legEnds.findIndex((end) => end > time), stop: null, lat, lon, km: distances[at], name: nearestTown(lat, lon), index };
+  return { located, off, arrived, delay: drive.delay, points: [here, ...all.filter((sample) => sample.time > time + 60)] };
 }
 
 // ---- Drawing ----
@@ -1009,7 +1094,7 @@ function headline({ points, worst }) {
   const name = worstPoints.length === affected.length ? KINDS[kind].levels[level - 1] : KINDS[kind].name;
 
   let text = `${name} ${steady ? '' : 'on and off '}from ${place(first)} to ${place(last)}, ${when(first)} to ${when(last)}`;
-  if (affected.length === points.length) text = `${name} the whole way`;
+  if (affected.length === points.length) text = `${name} the ${drive ? 'rest of the' : 'whole'} way`;
   else if (first === last) text = `${name} near ${place(first)} around ${when(first)}`;
   if (worstPoints.length < affected.length) text += `, worst near ${place(worstPoints[worstPoints.length >> 1])}`;
   return text;
@@ -1020,9 +1105,13 @@ function drawVerdict(plan) {
   const temperatures = plan.worst ? plan.points.map(({ weather }) => weather.temperature) : [];
   const [coldest, warmest] = [Math.min(...temperatures), Math.max(...temperatures)].map(degrees);
   const arrivalDay = day(last.at, last.zone) === day(first.at, first.zone) ? '' : `${day(last.at, last.zone)} `;
-  $('headline').textContent = plan.worst ? headline(plan) : 'Too far ahead for a forecast';
+  $('headline').textContent = plan.worst ? headline(plan) : drive ? 'No forecast for the rest of this drive' : 'Too far ahead for a forecast';
   $('headline-icon').setAttribute('href', `#${plan.worst ? iconFor(plan.worst) : 'calendar'}`);
   $('diamond').setAttribute('fill', plan.worst?.kind ? '#ffc91f' : '#e9ebe4');
+  if (drive) {
+    drawDriving(plan, `${coldest === warmest ? coldest : `${coldest} to ${warmest}`} along the way`);
+    return;
+  }
   $('facts').textContent = [
     `Leave ${day(first.at, first.zone)} at ${clock(first.at, first.zone)} and arrive ${arrivalDay}at ${clock(last.at, last.zone)}`,
     `${distance(route.km)}, ${duration(tripSeconds())}${restBefore(stops.length - 2) ? ' including stops' : timedBreaks().length ? ' including breaks' : ''}`,
@@ -1031,6 +1120,30 @@ function drawVerdict(plan) {
       : `The forecast should reach this drive around ${forecastDay(last.at, first.zone)}`,
   ].map((sentence) => `${sentence.replace(/\.$/, '')}.`).join(' ');
   drawReportsNote(plan);
+}
+
+function drawDriving({ points, worst, position }, temperatures) {
+  const [first, last] = [points[0], points.at(-1)];
+  const { name } = stops.at(-1);
+  if (position.arrived) {
+    $('headline').textContent = position.located ? `You've arrived in ${name}` : `You should be in ${name} by now`;
+    $('facts').textContent = `${distance(route.km)} from ${stops[0].name}.`;
+    $('reports-note').textContent = '';
+  } else {
+    const arrivalDay = day(last.at, last.zone) === day(now(), first.zone) ? '' : `${day(last.at, last.zone)} `;
+    $('facts').textContent = `Arrive ${arrivalDay}at ${clock(last.at, last.zone)}. ${distance(last.km - first.km)} and ${duration(last.at - now())} to go. ${worst ? `${temperatures}.` : ''}`;
+    drawReportsNote({ points, worst });
+  }
+  const { fix, problem } = drive;
+  const time = (at) => clock(at, first.zone);
+  const notes = [`You left ${day(depart, stops[0].zone)} at ${clock(depart, stops[0].zone)}.`];
+  if (position.off) notes.push(`At ${time(fix.at)} you were about ${distance(position.off)} from this route, so this goes by the clock. To plan from there, use Start from my location.`);
+  else if (position.located) notes.push(`Going by where you were at ${time(fix.at)}.`);
+  else notes.push('Going by the clock since then.');
+  if (problem) notes.push(problem);
+  if (updateProblem) notes.push(updateProblem);
+  if (forecast) notes.push(`Forecast from ${time(forecast.fetched)}.`);
+  $('progress').textContent = notes.join(' ');
 }
 
 function drawReportsNote({ points, worst }) {
@@ -1043,7 +1156,7 @@ function drawReportsNote({ points, worst }) {
     return;
   }
   const place = ({ name, km }) => name ?? `the ${distance(km)} mark`;
-  const found = points.map((point, i) => ({ point, ...reportsAt(point, i) }));
+  const found = points.map((point) => ({ point, ...reportsAt(point) }));
   const closures = [...new Set(found.flatMap(({ roads }) => roads.filter(({ level }) => level === 3).map(({ text }) => text)))];
   const warnings = new Map();
   for (const { point, warnings: names } of found) for (const name of names) if (!warnings.has(name)) warnings.set(name, point);
@@ -1061,7 +1174,7 @@ function drawReportsNote({ points, worst }) {
 }
 
 function drawRoutes() {
-  $('routes').hidden = routes.length < 2;
+  $('routes').hidden = routes.length < 2 || Boolean(drive);
   $('route-options').innerHTML = routes.map((option, i) => {
     const name = option.via.length ? `Via ${option.via.join(' and ')}` : `Route ${i + 1}`;
     const facts = `${i ? '' : 'Fastest, '}${duration(option.seconds * pace())}, ${distance(option.km)}`;
@@ -1148,7 +1261,7 @@ function pauseRow(what, from, seconds, zone) {
 
 function drawItinerary({ points }) {
   $('itinerary').innerHTML = points.map((point, i) => {
-    const { at, pauses, zone, weather, stop, name, km } = point;
+    const { at, pauses, zone, weather, stop, name, km, here } = point;
     const previous = points[i - 1] ?? point;
     const notes = [];
     if (day(at, zone) !== day(previous.at, previous.zone)) notes.push(format(at, zone, { weekday: 'short' }));
@@ -1156,8 +1269,8 @@ function drawItinerary({ points }) {
     const middle = stop > 0 && stop < stops.length - 1;
     const rests = (middle && stops[stop].rest ? pauseRow('Stop', at, stops[stop].rest * 60, zone) : '')
       + pauses.map((from) => pauseRow('Break', from, breakLength(), zone)).join('');
-    const title = name ? `Near ${name}` : `${distance(km)} in`;
-    const found = weather ? reportsAt(point, i) : { roads: [], warnings: [] };
+    const title = here ? `You, ${name ? `near ${name}` : `${distance(km)} in`}` : name ? `Near ${name}` : `${distance(km)} in`;
+    const found = weather ? reportsAt(point) : { roads: [], warnings: [] };
     const stale = at > now() + REPORT_HOURS * HOUR ? ' stale' : '';
     const reported = found.roads.map(({ level, text, since }) => {
       // Some closures don't say so: Manitoba's are often "Caution on HWY-3A".
@@ -1167,7 +1280,7 @@ function drawItinerary({ points }) {
     }).join('') + found.warnings.map((warning) => `<span class="warn">⚠︎ ${escapeHtml(warning)}</span>`).join('');
     return `<li data-index="${i}" style="--c: ${colour(weather)}">
       <time>${escapeHtml(shortClock(at, zone))}${notes.length ? `<small>${escapeHtml(notes.join(' '))}</small>` : ''}</time>
-      <div class="road${stop === null ? '' : ' major'}"></div>
+      <div class="road${stop === null && !here ? '' : ' major'}"></div>
       <svg class="icon" aria-hidden="true">${weather ? `<use href="#${iconFor(weather)}"/>` : ''}</svg>
       <div class="place">${stop === null ? `<b>${escapeHtml(title)}</b>` : `<b class="major">${escapeHtml(stops[stop].name)}</b>`}
         ${weather ? `<span>${escapeHtml(details(weather))}</span>` : ''}${reported}</div>
@@ -1227,7 +1340,9 @@ function paintRoute() {
   const resolve = (value) => styles.getPropertyValue(value.slice(4, -1)).trim();
   const { line, times, seconds } = route;
   const collection = (features) => ({ type: 'FeatureCollection', features });
-  let from = 0;
+  // Under way, the road behind is drawn as the other roads are.
+  let from = Math.max(0, times.findIndex((time) => time >= mapPlan.points[0].start * seconds - 0.01));
+  const behind = line.slice(0, from + 1);
   const pieces = mapPlan.points.map(({ end, weather }) => {
     let to = from;
     while (to < line.length - 1 && times[to] < end * seconds) to++;
@@ -1235,11 +1350,12 @@ function paintRoute() {
     from = to;
     return { type: 'Feature', properties: { colour: resolve(colour(weather)) }, geometry: { type: 'LineString', coordinates } };
   }).filter(({ geometry }) => geometry.coordinates.length > 1);
-  const points = mapPlan.points.map(({ lat, lon, stop, weather }, index) => ({
-    type: 'Feature', properties: { index, colour: resolve(colour(weather)), stop: stop !== null }, geometry: { type: 'Point', coordinates: [lon, lat] },
+  const points = mapPlan.points.map(({ lat, lon, stop, weather, here }, index) => ({
+    type: 'Feature', properties: { index, colour: resolve(here ? 'var(--focus)' : colour(weather)), stop: stop !== null || Boolean(here) }, geometry: { type: 'Point', coordinates: [lon, lat] },
   }));
   const others = routes.map((option, index) => ({ type: 'Feature', properties: { index }, geometry: { type: 'LineString', coordinates: option.line } }))
-    .filter((_, index) => routes[index] !== route);
+    .filter((_, index) => routes[index] !== route && !drive);
+  if (behind.length > 1) others.push({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: behind } });
   const reported = (mapPlan.worst && reports?.route === route ? reports.roads : [])
     .filter(({ level, geometry }) => level && ['Point', 'LineString', 'MultiLineString'].includes(geometry?.type))
     .map(({ level, geometry }) => ({ type: 'Feature', properties: { colour: resolve(`var(--report${level})`) }, geometry }));
@@ -1297,14 +1413,17 @@ function setDepart(time) {
 const upcoming = (time) => (time > now() ? time : Math.ceil(now() / HOUR) * HOUR);
 
 function draw() {
-  const plan = forecast?.route === route ? planDrive(depart) : null;
-  drawn = plan ?? { time: depart, points: timeline(depart), worst: null }; // too far ahead, so the drive alone
+  const position = drive ? whereNow() : null;
+  const plan = forecast?.route === route ? planDrive(depart, position) : null;
+  drawn = plan ?? { time: depart, points: timeline(depart, position), worst: null }; // too far ahead, so the drive alone
+  drawn.position = position;
+  if (drive) drive.arrive = drawn.points.at(-1).at;
   $('results').hidden = false;
   setStatus('');
   drawVerdict(drawn);
   drawRoutes();
-  $('compare').hidden = !plan;
-  if (plan) drawGrid(plan);
+  $('compare').hidden = !plan || Boolean(drive);
+  if (plan && !drive) drawGrid(plan);
   else $('better').hidden = true;
   drawItinerary(drawn);
   drawMap(drawn);
@@ -1334,6 +1453,7 @@ async function resolveStops() {
 const tooFarAhead = () => beyondForecast(depart + tripSeconds(), stops[0].zone);
 
 let latestCheck = 0;
+let updateProblem = ''; // why the forecast on the page couldn't be brought up to date
 async function check(action) {
   const id = ++latestCheck;
   closeLists();
@@ -1342,8 +1462,9 @@ async function check(action) {
   try {
     const local = $('depart').value;
     await resolveStops();
-    if (local) depart = fromLocal(local, stops[0].zone); // the start may be in another time zone
-    if (depart < now() - 600) setDepart(Math.ceil(now() / 900) * 900);
+    if (drive && drive.from !== originKey()) endDrive(); // another start is another trip
+    else if (local && !drive) depart = fromLocal(local, stops[0].zone); // the start may be in another time zone
+    if (!drive && depart < now() - 600) setDepart(Math.ceil(now() / 900) * 900);
     if (route?.key !== routeKey()) {
       setStatus('Finding the route…');
       const found = await fetchRoutes();
@@ -1357,6 +1478,7 @@ async function check(action) {
       const found = await fetchForecast();
       if (id !== latestCheck) return;
       forecast = found;
+      updateProblem = '';
       loadReports(); // in the background; draws again when they're here
     }
     draw();
@@ -1365,6 +1487,11 @@ async function check(action) {
   } catch (error) {
     if (error.service in FAILURES) countAction(FAILURES[error.service]);
     if (id !== latestCheck) return;
+    if (drive && forecast?.route === route && route.key === routeKey()) {
+      updateProblem = error.message; // on the road, an old forecast beats none
+      draw();
+      return;
+    }
     $('results').hidden = true;
     setStatus(error.message);
   } finally {
@@ -1379,7 +1506,8 @@ async function check(action) {
 // already here, and fetch only when it's old or doesn't cover the drive.
 function update() {
   if (route?.key !== routeKey()) return;
-  const covered = forecast?.route === route && depart >= forecast.from && depart < forecast.from + (GRID_HOURS - 1) * HOUR;
+  const from = drive ? now() : depart;
+  const covered = forecast?.route === route && from >= forecast.from && from < forecast.from + (GRID_HOURS - 1) * HOUR;
   if (tooFarAhead() || (covered && now() - forecast.fetched < HOUR / 2)) draw();
   else check();
 }
@@ -1409,6 +1537,7 @@ function save() {
   params.set('units', $('units').value);
   if (openId) params.set('trip', openId); // so a reload knows which saved trip this is
   history.replaceState(null, '', `#${params}`);
+  if (drive) storeDrive(String(params));
   try {
     localStorage.setItem(STORAGE_KEY, String(params));
   } catch {
@@ -1473,6 +1602,83 @@ function storeTrips(trips) {
 const openTrip = () => savedTrips().find(({ id }) => id === openId);
 const isChanged = (trip) => stops.some(({ lat }) => lat === undefined) || String(tripParams()) !== trip.data;
 
+// The trip under way, unless it should have ended long ago.
+const DRIVE_KEY = `${STORAGE_KEY}:drive`;
+function storedDrive() {
+  try {
+    const found = JSON.parse(localStorage.getItem(DRIVE_KEY));
+    return found?.trip && found.data && found.arrive > now() - 12 * HOUR ? found : null;
+  } catch {
+    return null;
+  }
+}
+
+function storeDrive(data) {
+  try {
+    localStorage.setItem(DRIVE_KEY, JSON.stringify({ ...drive, left: depart, data }));
+  } catch {
+    // It still works until the page closes.
+  }
+}
+
+function forgetDrive() {
+  try {
+    localStorage.removeItem(DRIVE_KEY);
+  } catch {
+    // Then it was never kept.
+  }
+}
+
+// Sets out on the trip on the page, saving it first so it can be found again.
+async function leave() {
+  if (route?.key !== routeKey()) await check(); // stops changed since the last check
+  if (route?.key !== routeKey() || $('results').hidden) return;
+  if (!openTrip()) await saveTrip(false);
+  // A saved trip that should be under way by now probably left on time.
+  const trip = openTrip();
+  setDepart(trip && trip.depart <= now() && trip.arrive > now() ? trip.depart : now());
+  drive = { trip: openId, from: originKey(), delay: 0, fix: null, problem: '' };
+  countAction('trip-started');
+  update();
+  storeDrive(location.hash.slice(1)); // in case that's waiting for a forecast
+  drawTrips();
+  refresh();
+}
+
+function endDrive() {
+  drive = null;
+  updateProblem = '';
+  forgetDrive();
+  setDepart(upcoming(openTrip()?.depart ?? depart));
+  drawTrips();
+}
+
+// Finds the device, then brings the page up to date.
+let refreshed = 0;
+async function refresh() {
+  const current = drive;
+  if (!current || $('refresh').disabled) return;
+  refreshed = now();
+  $('refresh').disabled = true;
+  $('refresh').textContent = 'Finding you…';
+  try {
+    const { coords } = await new Promise((resolve, reject) => {
+      navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: true, timeout: 15000 });
+    });
+    current.fix = { lat: coords.latitude, lon: coords.longitude, accuracy: coords.accuracy, at: now() };
+    current.problem = '';
+  } catch (error) {
+    current.problem = error.code === 1
+      ? 'Location is blocked for this page. Allow it in your browser or phone settings to be placed on the route.'
+      : "Your device couldn't find its location.";
+  }
+  $('refresh').disabled = false;
+  $('refresh').textContent = 'Update';
+  if (drive !== current || $('check').disabled) return; // a check under way will use it
+  if (route) update();
+  else check();
+}
+
 function setOpen(trip) {
   openId = trip?.id ?? null;
   lastTime = trip?.seen ?? null;
@@ -1512,27 +1718,33 @@ async function saveTrip(asNew) {
 
 async function openSaved(id) {
   const trip = savedTrips().find((saved) => saved.id === id);
-  if (!trip || !restore(trip.data)) return;
+  const underWay = storedDrive();
+  const current = underWay?.trip === id ? underWay : null;
+  if (!trip || !restore((current ?? trip).data)) return;
+  drive = current;
+  updateProblem = '';
   setOpen(trip);
   removed = null;
   [routes, route, forecast, reports] = [[], null, null, null];
   closeLists();
   drawStops();
-  setDepart(upcoming(depart));
+  setDepart(drive ? depart : upcoming(depart));
   drawTrips();
+  refresh();
   await check('saved-trip-opened');
   if (openId === id && !$('results').hidden) $('results').scrollIntoView();
 }
 
 function drawTrips() {
+  const underWay = storedDrive();
   const row = ({ id, name, depart: leave, arrive, zone }) => `<li>
     <button type="button" class="trip" data-open="${escapeHtml(id)}" aria-current="${id === openId}"><b>${escapeHtml(name)}</b>
-      <span>${escapeHtml(`${day(leave, zone)} at ${clock(leave, zone)}, ${duration(arrive - leave)}`)}</span>
-      ${beyondForecast(arrive, zone) ? `<span>Forecast from around ${escapeHtml(forecastDay(arrive, zone))}</span>` : ''}</button>
+      <span>${escapeHtml(underWay?.trip === id ? `On the road since ${day(underWay.left, zone)} at ${clock(underWay.left, zone)}` : `${day(leave, zone)} at ${clock(leave, zone)}, ${duration(arrive - leave)}`)}</span>
+      ${beyondForecast(arrive, zone) && underWay?.trip !== id ? `<span>Forecast from around ${escapeHtml(forecastDay(arrive, zone))}</span>` : ''}</button>
     <button type="button" class="plain" data-forget="${escapeHtml(id)}" aria-label="Remove ${escapeHtml(name)}">✕</button>
   </li>`;
   const trips = savedTrips().sort((a, b) => a.depart - b.depart);
-  const past = trips.filter(({ arrive }) => arrive < now()).reverse();
+  const past = trips.filter(({ id, arrive }) => arrive < now() && id !== underWay?.trip).reverse();
   $('trips').hidden = !trips.length && !removed;
   $('upcoming').innerHTML = trips.filter((trip) => !past.includes(trip)).map(row).join('');
   $('past').hidden = !past.length;
@@ -1543,6 +1755,10 @@ function drawTrips() {
 }
 
 function drawSaving() {
+  $('driving').hidden = !drive;
+  $('saving').hidden = $('save-note').hidden = Boolean(drive);
+  $('leave').hidden = depart > now() + 12 * HOUR;
+  document.querySelector('[for="depart"]').textContent = drive ? 'Left at' : 'Leave at';
   const trip = openTrip();
   const changed = trip && isChanged(trip);
   $('save').textContent = !trip ? 'Save this trip' : changed ? 'Save changes' : 'Saved';
@@ -1557,7 +1773,7 @@ function drawSaving() {
 // different now, and keep today's for the next time.
 function compareWithLastTime() {
   const trip = openTrip();
-  const text = trip && drawn.worst && !isChanged(trip) ? headline(drawn) : null;
+  const text = trip && !drive && drawn.worst && !isChanged(trip) ? headline(drawn) : null;
   const differs = text && lastTime && lastTime.text !== text;
   $('before').hidden = !differs;
   $('before').textContent = differs ? `On ${day(lastTime.at, HERE_ZONE)} at ${clock(lastTime.at, HERE_ZONE)} the forecast was: ${lastTime.text}.` : '';
@@ -1572,7 +1788,12 @@ $('trips').addEventListener('click', ({ target }) => {
   if (forget) {
     const trips = savedTrips();
     removed = trips.find(({ id }) => id === forget) ?? null;
+    if (storedDrive()?.trip === forget) forgetDrive();
     storeTrips(trips.filter(({ id }) => id !== forget));
+    if (drive?.trip === forget) {
+      endDrive();
+      update();
+    }
     $('removed').querySelector('button')?.focus();
   }
   if (undo !== undefined && removed) {
@@ -1584,9 +1805,24 @@ $('trips').addEventListener('click', ({ target }) => {
   }
   if ((forget || undo !== undefined) && drawn) drawSaving();
 });
-// Saved or removed in another tab.
-addEventListener('storage', ({ key }) => {
-  if (key !== TRIPS_KEY) return;
+$('leave').addEventListener('click', leave);
+$('refresh').addEventListener('click', refresh);
+$('end').addEventListener('click', () => {
+  endDrive();
+  update();
+});
+// A page can't follow the drive while it's closed or behind another app, so
+// catch up when it's back, and every five minutes while it's showing.
+document.addEventListener('visibilitychange', () => { if (!document.hidden && now() - refreshed > 60) refresh(); });
+setInterval(() => { if (!document.hidden) refresh(); }, 300000);
+
+// Saved or removed, or a trip ended, in another tab.
+addEventListener('storage', ({ key, newValue }) => {
+  if (key === DRIVE_KEY && !newValue && drive) {
+    endDrive();
+    update();
+  }
+  if (key !== TRIPS_KEY && key !== DRIVE_KEY) return;
   drawTrips();
   if (drawn) drawSaving();
 });
@@ -1746,7 +1982,11 @@ $('locate').addEventListener('click', ({ currentTarget: button }) => {
 
 $('depart').addEventListener('change', ({ target }) => {
   if (!target.value) return;
-  depart = fromLocal(target.value, stops[0].zone ?? HERE_ZONE);
+  const time = fromLocal(target.value, stops[0].zone ?? HERE_ZONE);
+  setStatus(drive && time > now() ? "You've already left. End the trip to plan another departure." : '');
+  if (drive && time > now()) return;
+  depart = time;
+  if (drive) drive.delay = 0; // counted from the new time
   update();
 });
 $('pace').addEventListener('change', update);
@@ -1791,7 +2031,7 @@ $('itinerary').addEventListener('click', ({ target }) => {
   const item = target.closest('li[data-index]');
   if (!item) return;
   highlight(item);
-  const { lat, lon } = route.samples[item.dataset.index];
+  const { lat, lon } = drawn.points[item.dataset.index];
   map?.jumpTo({ center: [lon, lat], zoom: Math.max(map.getZoom(), 8) });
 });
 
@@ -1812,17 +2052,25 @@ try {
   // Storage is turned off.
 }
 if (navigator.language.endsWith('-US')) $('units').value = 'imperial';
-const opened = [location.hash.slice(1), stored].find(restore);
+// A bare address goes back to the trip under way, as does that trip's own.
+const linked = location.hash.slice(1);
+const underWay = storedDrive();
+const resumes = underWay && (!linked || new URLSearchParams(linked).get('trip') === underWay.trip);
+const opened = [resumes ? underWay.data : '', linked, stored].find(restore);
+if (resumes && opened === underWay.data) drive = underWay;
 if (opened !== undefined) {
   const id = new URLSearchParams(opened).get('trip');
   const trips = savedTrips();
   setOpen(trips.find((trip) => trip.id === id) ?? trips.find((trip) => !isChanged(trip)));
 }
 drawStops();
-setDepart(upcoming(depart));
+setDepart(drive ? depart : upcoming(depart));
 drawTrips();
 // The example trip waits for the button, so just opening the page calls nothing.
-if (opened !== undefined) check('trip-opened');
+if (opened !== undefined) {
+  refresh();
+  check('trip-opened').then(() => { if (drive && !$('results').hidden) $('results').scrollIntoView(); });
+}
 </script>
 
 <!--

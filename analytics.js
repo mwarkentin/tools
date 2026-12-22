@@ -31,6 +31,7 @@
       'trip-checked', // with the button
       'trip-saved',
       'saved-trip-opened', // from My trips
+      'trip-started', // I've left
       'road-changed',
       'breaks-changed',
       'suggested-departure-used',

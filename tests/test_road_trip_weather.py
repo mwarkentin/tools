@@ -846,3 +846,232 @@ def test_the_map_draws_a_trip_past_the_forecast(page: Page, site_url, requests, 
     page.wait_for_load_state("networkidle")
     expect(page.locator("#map-key")).to_be_hidden()
     assert errors == []
+
+
+# ---- On the road
+
+ROAD_NOTE = "#progress"
+
+
+def between(start: str, end: str, share: float) -> tuple[float, float]:
+    """Latitude and longitude part of the way along the fake route between two stops."""
+    (lat1, lon1), (lat2, lon2) = ([float(n) for n in stop.split(",")[:2]] for stop in (start, end))
+    return lat1 + (lat2 - lat1) * share, lon1 + (lon2 - lon1) * share
+
+
+def be_at(page: Page, place: tuple[float, float], when: str | None = None) -> None:
+    page.context.grant_permissions(["geolocation"])
+    page.context.set_geolocation({"latitude": place[0], "longitude": place[1], "accuracy": 20})
+    if when:
+        page.clock.set_fixed_time(when)
+
+
+def update_at(page: Page, place: tuple[float, float], when: str) -> None:
+    be_at(page, place, when)
+    page.click("#refresh")
+    expect(page.locator("#refresh")).to_have_text("Update")
+    expect(page.locator("#check")).to_be_enabled()
+
+
+START = between(TORONTO, MONTREAL, 0)
+
+
+def set_out(page: Page, url: str, place: tuple[float, float] = START) -> None:
+    be_at(page, place)
+    page.goto(url)
+    page.click("#leave")
+    expect(page.locator(ROAD_NOTE)).to_contain_text("Going by where you were at 9:00 AM")
+
+
+def test_shows_what_is_left_from_where_you_are(page: Page, site_url, requests, actions):
+    urls = []
+    page.on("request", lambda request: urls.append(request.url))
+    set_out(page, site_url + trip(TORONTO, MONTREAL))
+    expect(page.locator("#facts")).to_have_text("Arrive at 12:00 PM. 270 km and 3 h to go. −4° along the way.")
+    expect(page.locator("#headline")).to_have_text("Light snow the rest of the way")
+    for hidden in ("#compare", "#better", "#saving", "#routes"):
+        expect(page.locator(hidden)).to_be_hidden()
+    expect(page.locator("#itinerary li")).to_have_count(13)
+    assert "trip-started" in actions()
+
+    # A third of the way after an hour and a half: half an hour behind.
+    place = between(TORONTO, MONTREAL, 1 / 3)
+    update_at(page, place, "2026-12-20T15:30:00Z")
+    expect(page.locator("#facts")).to_contain_text("Arrive at 12:30 PM. 180 km and 2 h to go.")
+    expect(page.locator(ROAD_NOTE)).to_contain_text("You left Sun, Dec 20 at 9:00 AM. Going by where you were at 10:30 AM.")
+    first, second = page.locator("#itinerary li").nth(0), page.locator("#itinerary li").nth(1)
+    expect(first).to_contain_text("You, near ")
+    expect(first.locator("time")).to_have_text("10:30 AM")
+    expect(second.locator("time")).to_have_text("10:45 AM")
+    expect(page.locator("#itinerary li")).to_have_count(9)
+
+    # The place stays on the device: not in the address, nor in any request.
+    # The forecast's points are the route's own, whether or not you've left.
+    asked = [url for url in urls if "open-meteo" in url]
+    assert len({parse_qs(urlsplit(url).query)["latitude"][0] for url in asked}) == 1
+    lat = f"{place[0]:.2f}"
+    assert [url for url in [*urls, page.url] if lat in url and url not in asked] == []
+
+
+def test_a_bare_address_goes_back_to_the_trip_under_way(page: Page, site_url, requests):
+    set_out(page, site_url + trip(TORONTO, MONTREAL, units="imperial"))
+    be_at(page, between(TORONTO, MONTREAL, 0.5), "2026-12-20T15:30:00Z")
+    reopen(page, f"{site_url}/road-trip-weather")
+    expect(page.locator("#facts")).to_contain_text("Arrive at 12:00 PM. 84 mi and 1 h 30 min to go.")
+    expect(page.locator("label[for=depart]")).to_have_text("Left at")
+    expect(page.locator("#depart")).to_have_value("2026-12-20T09:00")
+    expect(page.locator(SAVED)).to_contain_text("On the road since Sun, Dec 20 at 9:00 AM")
+    page.reload()
+    expect(page.locator("#facts")).to_contain_text("Arrive at 12:00 PM. 84 mi")
+
+    # A day later it's long over.
+    page.clock.set_fixed_time("2026-12-21T15:30:00Z")
+    reopen(page, f"{site_url}/road-trip-weather")
+    expect(page.locator("#headline")).to_be_visible()
+    expect(page.locator("#driving")).to_be_hidden()
+
+
+def test_goes_by_the_clock_without_a_location(page: Page, site_url, requests):
+    page.context.clear_permissions()
+    page.goto(site_url + trip(TORONTO, MONTREAL))
+    page.click("#leave")
+    expect(page.locator(ROAD_NOTE)).to_contain_text("Going by the clock since then. Location is blocked for this page.")
+    page.clock.set_fixed_time("2026-12-20T16:00:00Z")
+    page.click("#refresh")
+    expect(page.locator("#facts")).to_contain_text("Arrive at 12:00 PM. 90 km and 1 h to go.")
+    page.clock.set_fixed_time("2026-12-20T18:00:00Z")
+    page.click("#refresh")
+    expect(page.locator("#headline")).to_have_text("You should be in Montréal by now")
+
+
+def test_time_spent_at_a_stop_is_not_counted_twice(page: Page, site_url, requests):
+    # Three hours to Kingston, an hour there, three more: 4 PM.
+    set_out(page, site_url + trip(TORONTO, KINGSTON, MONTREAL), between(TORONTO, KINGSTON, 0))
+    expect(page.locator("#facts")).to_contain_text("Arrive at 4:00 PM.")
+    kingston = between(KINGSTON, MONTREAL, 0)
+    for when in ("17:00", "17:40", "18:00"):  # there from noon to one
+        update_at(page, kingston, f"2026-12-20T{when}:00Z")
+        expect(page.locator("#facts")).to_contain_text("Arrive at 4:00 PM.")
+    update_at(page, kingston, "2026-12-20T18:30:00Z")  # half an hour too long
+    expect(page.locator("#facts")).to_contain_text("Arrive at 4:30 PM.")
+    update_at(page, between(KINGSTON, MONTREAL, 0.5), "2026-12-20T20:00:00Z")
+    expect(page.locator("#facts")).to_contain_text("Arrive at 4:30 PM. 135 km and 1 h 30 min to go.")
+
+
+def test_a_break_taken_early_or_skipped(page: Page, site_url, requests):
+    # A half-hour break at 10:30.
+    set_out(page, site_url + trip(TORONTO, MONTREAL, breaks="90,30"))
+    expect(page.locator("#facts")).to_contain_text("Arrive at 12:30 PM.")
+    update_at(page, between(TORONTO, MONTREAL, 80 / 180), "2026-12-20T15:50:00Z")  # stopped at 10:20, off again
+    expect(page.locator("#facts")).to_contain_text("Arrive at 12:30 PM.")
+    update_at(page, between(TORONTO, MONTREAL, 150 / 180), "2026-12-20T16:30:00Z")  # it was shorter than that
+    expect(page.locator("#facts")).to_contain_text("Arrive at 12:00 PM.")
+
+
+def test_tells_the_way_there_from_the_way_back(page: Page, site_url, requests):
+    set_out(page, site_url + trip(TORONTO, MONTREAL.replace(",0,", ",60,"), TORONTO))
+    place = between(TORONTO, MONTREAL, 1 / 3)
+    update_at(page, place, "2026-12-20T15:00:00Z")
+    expect(page.locator("#facts")).to_contain_text("Arrive at 4:00 PM. 450 km and 6 h to go.")
+    update_at(page, place, "2026-12-20T20:00:00Z")
+    expect(page.locator("#facts")).to_contain_text("Arrive at 4:00 PM. 90 km and 1 h to go.")
+
+
+def test_off_the_route_it_goes_by_the_clock(page: Page, site_url, requests):
+    set_out(page, site_url + trip(TORONTO, MONTREAL))
+    update_at(page, (46.4, -75.0), "2026-12-20T16:00:00Z")
+    expect(page.locator(ROAD_NOTE)).to_contain_text(re.compile(r"At 11:00 AM you were about \d+ km from this route, so this goes by the clock"))
+    expect(page.locator("#facts")).to_contain_text("Arrive at 12:00 PM. 90 km and 1 h to go.")
+
+
+def test_keeps_the_old_forecast_when_there_is_no_signal(page: Page, site_url, requests):
+    set_out(page, site_url + trip(TORONTO, MONTREAL))
+    page.route("https://api.open-meteo.com/**", lambda route: route.abort())
+    update_at(page, between(TORONTO, MONTREAL, 0.5), "2026-12-20T15:30:00Z")
+    expect(page.locator("#facts")).to_contain_text("Arrive at 12:00 PM. 135 km and 1 h 30 min to go.")
+    expect(page.locator(ROAD_NOTE)).to_contain_text("Couldn't reach the weather service.")
+    expect(page.locator(ROAD_NOTE)).to_contain_text("Forecast from 9:00 AM.")
+    page.unroute("https://api.open-meteo.com/**")
+    update_at(page, between(TORONTO, MONTREAL, 0.6), "2026-12-20T15:50:00Z")
+    expect(page.locator(ROAD_NOTE)).to_contain_text("Forecast from 10:50 AM.")
+    expect(page.locator(ROAD_NOTE)).not_to_contain_text("Couldn't")
+
+
+def test_arriving_and_ending_the_trip(page: Page, site_url, requests):
+    set_out(page, site_url + leaving(trip(TORONTO, MONTREAL), "2026-12-20T15:00:00Z"))
+    update_at(page, between(TORONTO, MONTREAL, 1), "2026-12-20T17:10:00Z")
+    expect(page.locator("#headline")).to_have_text("You've arrived in Montréal")
+    expect(page.locator("#itinerary li")).to_have_count(1)
+    page.click("#end")
+    expect(page.locator("#driving")).to_be_hidden()
+    expect(page.locator("#compare")).to_be_visible()
+    expect(page.locator("#facts")).to_contain_text("Leave Sun, Dec 20 at 1:00 PM")
+    expect(page.locator("#past summary")).to_have_count(1)
+    assert page.evaluate("localStorage.getItem('road-trip-weather:drive')") is None
+    page.reload()
+    expect(page.locator("#headline")).to_be_visible()
+    expect(page.locator("#driving")).to_be_hidden()
+
+
+def test_leaving_on_time_but_saying_so_late(page: Page, site_url, requests):
+    page.goto(site_url + leaving(trip(TORONTO, MONTREAL), "2026-12-20T15:00:00Z"))
+    page.click("#save")
+    be_at(page, between(TORONTO, MONTREAL, 1 / 3), "2026-12-20T16:00:00Z")
+    page.reload()
+    page.click("#leave")
+    expect(page.locator(ROAD_NOTE)).to_contain_text("You left Sun, Dec 20 at 10:00 AM. Going by where you were at 11:00 AM.")
+    expect(page.locator("#facts")).to_contain_text("Arrive at 1:00 PM.")
+
+    page.fill("#depart", "2026-12-20T10:30")
+    page.press("#depart", "Tab")
+    expect(page.locator(ROAD_NOTE)).to_contain_text("You left Sun, Dec 20 at 10:30 AM.")
+    expect(page.locator("#facts")).to_contain_text("Arrive at 1:00 PM.")  # it's where you are that counts
+    page.fill("#depart", "2026-12-20T18:00")
+    page.press("#depart", "Tab")
+    expect(page.locator("#status")).to_contain_text("You've already left.")
+
+
+def test_leaving_is_offered_only_near_the_time(page: Page, site_url, requests):
+    page.goto(site_url + leaving(trip(TORONTO, MONTREAL), "2026-12-23T14:00:00Z"))
+    expect(page.locator("#save")).to_be_visible()
+    expect(page.locator("#leave")).to_be_hidden()
+
+
+def test_looking_at_another_trip_on_the_way(page: Page, site_url, requests):
+    page.goto(site_url + leaving(trip(SAINT_HYACINTHE, SAINT_JOHN), "2026-12-23T14:00:00Z"))
+    page.click("#save")
+    page.goto("about:blank")
+    set_out(page, site_url + trip(TORONTO, MONTREAL))
+    page.locator(SAVED, has_text="Saint John").click()
+    expect(page.locator("#facts")).to_contain_text("Leave Wed, Dec 23")
+    expect(page.locator("#driving")).to_be_hidden()
+    page.locator(SAVED, has_text="On the road since").click()
+    expect(page.locator("#facts")).to_contain_text("Arrive at 12:00 PM.")
+    expect(page.locator("#driving")).to_be_visible()
+
+    page.get_by_role("button", name="Remove Toronto to Montréal").click()
+    expect(page.locator("#driving")).to_be_hidden()
+    assert page.evaluate("localStorage.getItem('road-trip-weather:drive')") is None
+
+
+def test_changing_the_stops_on_the_way(page: Page, site_url, requests):
+    set_out(page, site_url + trip(TORONTO, KINGSTON, MONTREAL), between(TORONTO, KINGSTON, 0))
+    page.locator("#stops [data-remove]").click()  # straight there after all
+    expect(page.locator("#facts")).to_contain_text("Arrive at 12:00 PM. 270 km")
+    expect(page.locator("#driving")).to_be_visible()
+    page.click("#reverse")  # another start is another trip
+    expect(page.locator("#driving")).to_be_hidden()
+    expect(page.locator("#facts")).to_contain_text("Leave Sun, Dec 20")
+
+
+def test_the_map_draws_a_trip_under_way(page: Page, site_url, requests, errors):
+    """With the real map library, on a blank map."""
+    page.route("https://cdn.jsdelivr.net/**", lambda route: route.continue_())
+    fake(page, "tiles.openfreemap.org", lambda url: {"version": 8, "sources": {}, "layers": []})
+    set_out(page, site_url + trip(TORONTO, MONTREAL))
+    expect(page.locator("#map .maplibregl-ctrl-zoom-in")).to_be_visible()
+    update_at(page, between(TORONTO, MONTREAL, 0.5), "2026-12-20T15:30:00Z")
+    expect(page.locator("#facts")).to_contain_text("135 km")
+    page.locator("#itinerary li").nth(1).click()
+    page.wait_for_load_state("networkidle")
+    assert errors == []
