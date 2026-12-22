@@ -628,3 +628,209 @@ def test_a_place_that_does_not_exist_is_not_a_failed_service(page: Page, site_ur
     page.click("#check")
     expect(page.locator("#status")).to_contain_text("Couldn't find “Nowhereville”")
     assert actions() == []
+
+
+def leaving(path: str, when: str) -> str:
+    """The same trip, leaving at a UTC time."""
+    return f"{path}&t={int(datetime.fromisoformat(when).timestamp())}"
+
+
+def reopen(page: Page, url: str) -> None:
+    """Opens the page afresh, as a hash alone wouldn't."""
+    page.goto("about:blank")
+    page.goto(url)
+
+
+SAVED = "#upcoming .trip"
+
+
+def test_saves_a_trip_and_opens_it_again(page: Page, site_url, requests, actions):
+    page.goto(site_url + leaving(trip(TORONTO, KINGSTON, MONTREAL, pace="1.5"), "2026-12-23T14:00:00Z"))
+    expect(page.locator("#facts")).to_contain_text("Leave Wed, Dec 23 at 9:00 AM")
+    expect(page.locator("#trips")).to_be_hidden()
+    page.click("#save")
+    expect(page.locator("#save")).to_have_text("Saved")
+    expect(page.locator(SAVED)).to_have_text(re.compile(r"\s*Toronto to Montréal via Kingston\s*Wed, Dec 23 at 9:00 AM, 10 h\s*"))
+    expect(page.locator(SAVED)).to_have_attribute("aria-current", "true")
+
+    # Another trip altogether, then back to the saved one.
+    reopen(page, site_url + trip(SAINT_HYACINTHE, SAINT_JOHN))
+    expect(page.locator("#facts")).to_contain_text("270 km, 3 h.")
+    expect(page.locator("#save")).to_have_text("Save this trip")
+    expect(page.locator(SAVED)).to_have_attribute("aria-current", "false")
+    page.click(SAVED)
+    expect(page.locator("#facts")).to_contain_text("Leave Wed, Dec 23 at 9:00 AM")
+    expect(page.locator("#facts")).to_contain_text("540 km, 10 h including stops")
+    expect(page.locator("#stop-1")).to_have_value("Kingston")
+    expect(page.locator("#save")).to_have_text("Saved")
+    assert "saved-trip-opened" in actions()
+
+
+def test_changes_are_saved_only_when_asked(page: Page, site_url, requests):
+    page.goto(site_url + leaving(trip(TORONTO, MONTREAL), "2026-12-23T14:00:00Z"))
+    page.click("#save")
+    page.locator('#grid .col[aria-label^="Leave Wed, Dec 23, 11 AM"]').click()
+    expect(page.locator("#save")).to_have_text("Save changes")
+    expect(page.locator("#save-note")).to_have_text("Saved to leave Wed, Dec 23 at 9:00 AM.")
+    expect(page.locator(SAVED)).to_contain_text("9:00 AM")
+
+    page.reload()  # still that trip, with its change
+    expect(page.locator("#facts")).to_contain_text("at 11:00 AM")
+    expect(page.locator("#save")).to_have_text("Save changes")
+    page.click("#save-new")
+    expect(page.locator(SAVED)).to_have_count(2)
+    expect(page.locator(SAVED).nth(1)).to_contain_text("11:00 AM")
+
+    page.locator(SAVED).nth(0).click()
+    expect(page.locator("#facts")).to_contain_text("at 9:00 AM")
+    page.select_option("#pace", "1.5")
+    page.click("#save")
+    expect(page.locator(SAVED)).to_have_count(2)
+    expect(page.locator(SAVED).nth(0)).to_contain_text("4 h 30 min")
+    expect(page.locator("#save-new")).to_be_hidden()
+
+    page.select_option("#units", "imperial")  # how it's shown, not the trip
+    expect(page.locator("#facts")).to_contain_text("168 mi")
+    expect(page.locator("#save")).to_have_text("Saved")
+
+
+def test_saving_looks_up_stops_changed_since_the_check(page: Page, site_url, requests):
+    page.goto(site_url + trip(TORONTO, MONTREAL))
+    page.click("#save")
+    page.click("#better")
+    expect(page.locator("#save")).to_have_text("Save changes")
+    page.fill("#stop-0", "Bradford, ON")
+    page.click("#save")  # without checking the route first
+    expect(page.locator(SAVED)).to_have_count(1)
+    expect(page.locator(SAVED)).to_contain_text("Bradford to Montréal")
+    expect(page.locator("#stop-0")).to_have_value("Bradford")
+
+
+def test_a_removed_trip_can_be_put_back(page: Page, site_url, requests):
+    page.goto(site_url + trip(TORONTO, MONTREAL))
+    page.click("#save")
+    page.get_by_role("button", name="Remove Toronto to Montréal").click()
+    expect(page.locator(SAVED)).to_have_count(0)
+    expect(page.locator("#removed")).to_contain_text("Removed Toronto to Montréal.")
+    expect(page.locator("#save")).to_have_text("Save this trip")
+    page.get_by_role("button", name="Undo").click()
+    expect(page.locator(SAVED)).to_have_count(1)
+    expect(page.locator("#save")).to_have_text("Saved")
+    expect(page.locator(SAVED)).to_be_focused()
+
+    page.get_by_role("button", name="Remove Toronto to Montréal").click()
+    page.reload()
+    expect(page.locator("#headline")).to_contain_text("snow")
+    expect(page.locator("#trips")).to_be_hidden()
+
+
+def test_a_trip_past_the_forecast_shows_the_drive_alone(page: Page, site_url, requests):
+    page.goto(site_url + leaving(trip(TORONTO, MONTREAL, breaks="90,30"), "2027-01-18T14:00:00Z"))
+    expect(page.locator("#headline")).to_have_text("Too far ahead for a forecast")
+    expect(page.locator("#facts")).to_have_text(
+        "Leave Mon, Jan 18 at 9:00 AM and arrive at 12:30 PM. 270 km, 3 h 30 min including breaks. "
+        "The forecast should reach this drive around Sun, Jan 3."
+    )
+    expect(page.locator("#itinerary li").first).to_have_text(re.compile(r"\s*9:00 AM\s*Toronto\s*"))
+    expect(page.locator("#itinerary li.pause")).to_have_count(1)
+    expect(page.locator("#compare")).to_be_hidden()
+    expect(page.locator("#reports-note")).to_be_empty()
+    assert "api.open-meteo.com" not in requests
+    page.click("#save")
+    expect(page.locator(SAVED)).to_contain_text("Forecast from around Sun, Jan 3")
+
+    page.clock.set_fixed_time("2027-01-02T14:00:00Z")
+    page.reload()
+    expect(page.locator("#headline")).to_have_text("Too far ahead for a forecast")
+    page.clock.set_fixed_time("2027-01-03T14:00:00Z")
+    page.reload()
+    expect(page.locator("#headline")).to_have_text("Nothing in the forecast to slow you down")
+    expect(page.locator("#compare")).to_be_visible()
+    expect(page.locator(SAVED)).not_to_contain_text("Forecast from")
+
+
+def test_moving_a_trip_past_the_forecast_and_back(page: Page, site_url, requests):
+    page.goto(site_url + trip(TORONTO, MONTREAL))
+    expect(page.locator("#headline")).to_have_text("Light snow the whole way")
+    page.fill("#depart", "2027-02-01T09:00")
+    page.press("#depart", "Tab")
+    expect(page.locator("#headline")).to_have_text("Too far ahead for a forecast")
+    expect(page.locator("#better")).to_be_hidden()
+    page.fill("#depart", "2026-12-20T10:00")
+    page.press("#depart", "Tab")
+    expect(page.locator("#headline")).to_contain_text("snow")
+    expect(page.locator("#compare")).to_be_visible()
+
+
+def test_says_when_a_saved_trips_forecast_has_changed(page: Page, site_url, requests):
+    page.goto(site_url + leaving(trip(TORONTO, MONTREAL), "2026-12-23T14:00:00Z"))
+    expect(page.locator("#headline")).to_have_text("Nothing in the forecast to slow you down")
+    page.click("#save")
+    page.clock.set_fixed_time("2026-12-21T15:00:00Z")
+    page.reload()
+    expect(page.locator("#headline")).to_be_visible()
+    expect(page.locator("#before")).to_be_hidden()
+
+    def windier(url):
+        return [{**place, "hourly": {**place["hourly"], "wind_gusts_10m": [95] * len(place["hourly"]["time"])}} for place in forecast_reply(url)]
+
+    fake(page, "api.open-meteo.com", windier)
+    page.clock.set_fixed_time("2026-12-22T15:00:00Z")
+    page.reload()
+    expect(page.locator("#headline")).to_have_text("Severe wind the whole way")
+    expect(page.locator("#before")).to_have_text("On Mon, Dec 21 at 10:00 AM the forecast was: Nothing in the forecast to slow you down.")
+    page.select_option("#pace", "1.5")  # another drive, so nothing to compare
+    expect(page.locator("#before")).to_be_hidden()
+
+
+def test_past_trips_are_kept_apart_and_can_be_used_again(page: Page, site_url, requests):
+    page.goto(site_url + trip(TORONTO, MONTREAL))
+    page.click("#save")
+    page.clock.set_fixed_time("2026-12-28T14:00:00Z")
+    reopen(page, f"{site_url}/road-trip-weather")
+    expect(page.locator(SAVED)).to_have_count(0)
+    page.click("#past summary")
+    page.click("#past-trips .trip")
+    expect(page.locator("#facts")).to_contain_text("Leave Mon, Dec 28 at 9:00 AM")
+    expect(page.locator("#save-note")).to_have_text("Saved to leave Sun, Dec 20 at 9:00 AM.")
+
+
+def test_a_copied_link_leaves_out_the_saved_trip(page: Page, site_url, requests):
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    page.goto(site_url + trip(TORONTO, MONTREAL))
+    page.click("#save")
+    expect(page).to_have_url(re.compile("&trip="))
+    page.click("#copy")
+    expect(page.locator("#copy")).to_have_text("Copied")
+    copied = page.evaluate("navigator.clipboard.readText()")
+    assert "trip=" not in copied
+    reopen(page, copied)  # here, it's still known as the saved one
+    expect(page.locator("#save")).to_have_text("Saved")
+
+
+def test_says_when_a_trip_cannot_be_saved(page: Page, site_url, requests):
+    page.add_init_script("Storage.prototype.setItem = () => { throw new Error('full'); }")
+    page.goto(site_url + trip(TORONTO, MONTREAL))
+    page.click("#save")
+    expect(page.locator("#save-note")).to_contain_text("Copy the link to this trip instead")
+    expect(page.locator("#save")).to_have_text("Save this trip")
+
+
+def test_ignores_saved_trips_it_cannot_read(page: Page, site_url, requests, errors):
+    page.add_init_script("""localStorage.setItem('road-trip-weather:trips', '[null, {"id": "x"}, 3]')""")
+    page.goto(f"{site_url}/road-trip-weather")
+    expect(page.locator("#stop-0")).to_have_value("Toronto")
+    expect(page.locator("#trips")).to_be_hidden()
+    assert errors == []
+
+
+def test_the_map_draws_a_trip_past_the_forecast(page: Page, site_url, requests, errors):
+    """With the real map library, on a blank map."""
+    page.route("https://cdn.jsdelivr.net/**", lambda route: route.continue_())
+    fake(page, "tiles.openfreemap.org", lambda url: {"version": 8, "sources": {}, "layers": []})
+    page.goto(site_url + leaving(trip(TORONTO, MONTREAL), "2027-01-18T14:00:00Z"))
+    expect(page.locator("#headline")).to_have_text("Too far ahead for a forecast")
+    expect(page.locator("#map .maplibregl-ctrl-zoom-in")).to_be_visible()
+    page.wait_for_load_state("networkidle")
+    expect(page.locator("#map-key")).to_be_hidden()
+    assert errors == []
