@@ -29,6 +29,8 @@
     '/road-trip-weather': [
       'trip-opened', // a saved or shared trip, checked as the page opens
       'trip-checked', // with the button
+      'trip-saved',
+      'saved-trip-opened', // from My trips
       'road-changed',
       'breaks-changed',
       'suggested-departure-used',
