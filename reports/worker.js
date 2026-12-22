@@ -151,7 +151,8 @@ export function eventReport(item, time) {
   const end = unix(item.PlannedEndDate);
   if ((start && start > time) || (end && end < time)) return null;
   const geometry = lines(item.EncodedPolyline) ?? point(item.Latitude, item.Longitude);
-  const [first] = String(item.Description ?? '').trim().split(/(?<=\.)\s/);
+  // The first sentence, not stopping at "St. Adolphe" or "Hwy. 75".
+  const [first] = String(item.Description ?? '').trim().replace(/\s+/g, ' ').split(/(?<=\.)(?<!\b(?:St|Ste|Mt|Ft|Jct|Hwy|No)\.)\s/i);
   if (!geometry || !first) return null;
   // Work on a schedule ("Nightly Construction ...") is marked a full closure
   // for the whole project, day and night, so it's only ever a minor report.

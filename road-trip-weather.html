@@ -1109,7 +1109,9 @@ function drawItinerary({ points }) {
     const found = reportsAt(point, i);
     const stale = at > now() + REPORT_HOURS * HOUR ? ' stale' : '';
     const reported = found.roads.map(({ level, text, since }) => {
-      const when = since ? `Reported ${day(since, zone) === day(now(), zone) ? '' : `${day(since, zone)} `}${shortClock(since, zone)}: ` : 'Reported now: ';
+      // Some closures don't say so: Manitoba's are often "Caution on HWY-3A".
+      const verb = level === 3 && !/clos/i.test(text) ? 'Reported closed' : 'Reported';
+      const when = since ? `${verb} ${day(since, zone) === day(now(), zone) ? '' : `${day(since, zone)} `}${shortClock(since, zone)}: ` : `${verb} now: `;
       return `<span class="report${stale}" style="--r: var(--${level ? `report${level}` : 'clear'})">${escapeHtml(when + text)}</span>`;
     }).join('') + found.warnings.map((warning) => `<span class="warn">⚠︎ ${escapeHtml(warning)}</span>`).join('');
     return `<li data-index="${i}" style="--c: ${colour(weather)}">
