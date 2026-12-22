@@ -54,8 +54,12 @@ def site_url(site_dir):
 
 @pytest.fixture(scope="session")
 def browser_context_args(browser_context_args):
-    """Fixed locale and time zone, so dates render the same everywhere."""
-    return {**browser_context_args, "locale": "en-US", "timezone_id": "America/Toronto"}
+    """Fixed locale and time zone, so dates render the same everywhere.
+
+    Service workers are blocked, so page.route sees every request;
+    tests/test_road_trip_weather_offline.py allows them.
+    """
+    return {**browser_context_args, "locale": "en-US", "timezone_id": "America/Toronto", "service_workers": "block"}
 
 
 @pytest.fixture

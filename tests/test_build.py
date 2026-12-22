@@ -155,7 +155,8 @@ def test_build_sitemap_lists_tools_and_generated_pages():
 def test_site_contains_only_publishable_files(site_dir):
     published = {path.relative_to(site_dir).as_posix() for path in site_dir.rglob("*") if path.is_file()}
     static = {path.name for pattern in STATIC_FILES for path in (ROOT / STATIC).glob(pattern)}
-    expected = {*tool_files(), *static, "index.html", "colophon.html", "footer.js", "tools.json", "sitemap.xml", "robots.txt"}
+    workers = {path.name for path in ROOT.glob("*-sw.js")}
+    expected = {*tool_files(), *static, *workers, "index.html", "colophon.html", "footer.js", "tools.json", "sitemap.xml", "robots.txt"}
     assert expected <= published
     leftovers = {
         name for name in published - expected if not name.startswith(("python/", "macos/"))

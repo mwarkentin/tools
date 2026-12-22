@@ -375,6 +375,7 @@
     <p class="note">This is mostly a weather forecast. Road reports show what's reported now, and only in some places: Québec, from <a href="https://www.donneesquebec.ca/recherche/dataset/condition-routiere-hivernale-du-reseau-routier-mtq">Transports Québec</a> (CC BY 4.0), British Columbia, from <a href="https://www.drivebc.ca/">DriveBC</a> (Open Government Licence – British Columbia), and the other provinces and states named under the verdict, from their own 511 services through this site's server. They're faded more than three hours into the drive, since they'll likely have changed by then. Weather warnings come from <a href="https://weather.gc.ca/">Environment and Climate Change Canada</a> and the US <a href="https://www.weather.gov/">National Weather Service</a>. Elsewhere, no road report doesn't mean a clear road: before you leave, check your provincial or state 511 service for closures and surface conditions. Drive times ignore traffic.</p>
     <p class="note">Dark colours mean 4 mm of rain or 1 cm of snow in an hour, any freezing rain, thunderstorms, gusts of 90 km/h, or visibility under 500 m. Light colours start at 0.1 mm of rain, any snow, gusts of 60 km/h, or visibility under 2 km.</p>
     <p class="note">Once you've left, your location is matched to the route on your device and never sent anywhere. The page can only update while it's open, so leave it to a passenger or a rest stop.</p>
+    <p class="note">The last ten trips you've checked, with their latest forecasts, are kept in this browser, so the page and those trips open with no signal. New places and roads need a connection.</p>
     <p class="note">Your stops go to the services that find the places, route and forecast, and stay in this page's link and, for a saved trip, in this browser. Weather and place search by <a href="https://open-meteo.com/">Open-Meteo</a> (CC BY 4.0). Routes by <a href="https://project-osrm.org/">OSRM</a> and <a href="https://routing.openstreetmap.de/about.html">FOSSGIS</a>, data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (<a href="https://www.openstreetmap.org/fixthemap">fix the map</a>). Map by <a href="https://openfreemap.org/">OpenFreeMap</a>. Town names from <a href="https://www.geonames.org/">GeoNames</a> (CC BY 4.0).</p>
   </section>
 </main>
@@ -430,6 +431,8 @@ function fromLocal(text, zone) {
 
 const format = (time, zone, options) => new Intl.DateTimeFormat(undefined, { timeZone: zone, ...options }).format(time * 1000);
 const clock = (time, zone) => format(time, zone, { hour: 'numeric', minute: '2-digit' });
+// A time that's passed, here, with its day if that isn't today.
+const ago = (time) => `${day(time, HERE_ZONE) === day(now(), HERE_ZONE) ? '' : `${day(time, HERE_ZONE)} at `}${clock(time, HERE_ZONE)}`;
 const day = (time, zone) => format(time, zone, { weekday: 'short', month: 'short', day: 'numeric' });
 
 function duration(seconds) {
@@ -862,6 +865,7 @@ async function loadReports() {
   if (found.failed.length) countAction('road-reports-failed');
   if (route !== onRoute) return;
   reports = found;
+  keepTrip();
   if (forecast?.route === route) draw();
 }
 
@@ -1080,6 +1084,95 @@ function whereNow() {
   return { located, off, arrived, delay: drive.delay, points: [here, ...all.filter((sample) => sample.time > time + 60)] };
 }
 
+// ---- No signal ----
+// road-trip-weather-sw.js keeps this page on the device. Each trip checked is
+// kept here, in IndexedDB for its size: { places, kept, routed, routes, route,
+// forecast, reports }, with its forecast as last fetched.
+
+const KEPT_TRIPS = 10;
+const ROUTE_DAYS = 7; // then look for the road again, if there's a signal
+let routed = 0; // when the routes on the page were found
+
+const placesKey = (params) => params.getAll('s').map((stop) => stop.split(',', 2).join(',')).join(' ');
+
+// Runs one request on the kept trips, and resolves to its result.
+async function keptTrips(mode, ask) {
+  const db = await new Promise((resolve, reject) => {
+    const opening = indexedDB.open(STORAGE_KEY, 1);
+    opening.onupgradeneeded = () => opening.result.createObjectStore('trips', { keyPath: 'places' });
+    opening.onsuccess = () => resolve(opening.result);
+    opening.onerror = () => reject(opening.error);
+  });
+  try {
+    return await new Promise((resolve, reject) => {
+      const transaction = db.transaction('trips', mode);
+      const request = ask(transaction.objectStore('trips'));
+      transaction.oncomplete = () => resolve(request.result);
+      transaction.onabort = () => reject(transaction.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+// Without storage, or room in it, trips just need a signal, as before.
+async function keepTrip() {
+  const trip = {
+    places: placesKey(tripParams()), kept: now(), routed, routes, route,
+    forecast: forecast?.route === route ? forecast : null,
+    reports: reports?.route === route && !reports.loading ? reports : null,
+  };
+  try {
+    await keptTrips('readwrite', (trips) => trips.put(trip));
+    const all = await keptTrips('readonly', (trips) => trips.getAll());
+    const old = all.sort((a, b) => b.kept - a.kept).slice(KEPT_TRIPS);
+    for (const { places } of old) await forgetKept(places);
+  } catch {}
+}
+
+const forgetKept = (places) => keptTrips('readwrite', (trips) => trips.delete(places)).catch(() => {});
+const findKept = () => keptTrips('readonly', (trips) => trips.get(placesKey(tripParams()))).catch(() => null);
+
+// Puts a kept trip on the page, on the road that was asked for.
+function useKept(kept) {
+  ({ routes, routed } = kept);
+  // Links round places to about 10 m, so these may not be quite the same.
+  for (const option of routes) option.key = routeKey();
+  if (!routes[routeChoice]) routeChoice = 0;
+  route = routes[routeChoice];
+  forecast = kept.forecast?.route === route ? kept.forecast : null;
+  reports = kept.reports?.route === route ? kept.reports : null;
+}
+
+// Whether the forecast on hand reaches the times this page compares.
+function inWindow() {
+  const from = drive ? now() : depart;
+  return forecast?.route === route && from >= forecast.from && from < forecast.from + (GRID_HOURS - 1) * HOUR;
+}
+
+// Whether there's enough on hand to show the drive without fetching anything.
+function canDraw() {
+  if (!route || route.key !== routeKey()) return false;
+  if (tooFarAhead()) return true;
+  return forecast?.route === route && (drive ? Boolean(planDrive(depart, whereNow())) : inWindow() && Boolean(planDrive(depart)));
+}
+
+const keepPage = () => navigator.serviceWorker?.register('/road-trip-weather-sw.js', { scope: '/road-trip-weather' }).catch(() => {});
+
+addEventListener('online', () => {
+  if (map && blankMap) {
+    blankMap = false;
+    map.setStyle(mapStyle());
+  } else if (!map && drawn) {
+    mapLibrary = null; // it may only have failed for want of a signal
+    $('map').hidden = false;
+    drawMap(drawn);
+  }
+  if (!outdated || $('check').disabled) return;
+  if (drive) refresh();
+  else check();
+});
+
 // ---- Drawing ----
 
 function headline({ points, worst }) {
@@ -1141,8 +1234,7 @@ function drawDriving({ points, worst, position }, temperatures) {
   else if (position.located) notes.push(`Going by where you were at ${time(fix.at)}.`);
   else notes.push('Going by the clock since then.');
   if (problem) notes.push(problem);
-  if (updateProblem) notes.push(updateProblem);
-  if (forecast) notes.push(`Forecast from ${time(forecast.fetched)}.`);
+  if (forecast) notes.push(outdated ? stillFrom() : `Forecast from ${ago(forecast.fetched)}.`);
   $('progress').textContent = notes.join(' ');
 }
 
@@ -1160,8 +1252,10 @@ function drawReportsNote({ points, worst }) {
   const closures = [...new Set(found.flatMap(({ roads }) => roads.filter(({ level }) => level === 3).map(({ text }) => text)))];
   const warnings = new Map();
   for (const { point, warnings: names } of found) for (const name of names) if (!warnings.has(name)) warnings.set(name, point);
+  const old = now() - reports.fetched > HOUR / 2 ? [`Road reports are from ${ago(reports.fetched)}.`] : [];
   const parts = closures.slice(0, 2).map((text) => `<b>Reported closed: ${escapeHtml(text)}.</b>`);
   if (warnings.size) parts.push(`${[...warnings].map(([name, point], i) => `${escapeHtml(i ? name.toLowerCase() : name)} near ${escapeHtml(place(point))}`).join(', ')}.`);
+  parts.push(...old);
   if (reports.failed.length) parts.push(`Couldn't get reports from ${escapeHtml(reports.failed.join(' or '))}.`);
   const listed = (items) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`);
   const areas = reports.covered.flatMap(({ areas: names = [] }) => names);
@@ -1271,11 +1365,11 @@ function drawItinerary({ points }) {
       + pauses.map((from) => pauseRow('Break', from, breakLength(), zone)).join('');
     const title = here ? `You, ${name ? `near ${name}` : `${distance(km)} in`}` : name ? `Near ${name}` : `${distance(km)} in`;
     const found = weather ? reportsAt(point) : { roads: [], warnings: [] };
-    const stale = at > now() + REPORT_HOURS * HOUR ? ' stale' : '';
+    const stale = at > (reports?.fetched ?? 0) + REPORT_HOURS * HOUR ? ' stale' : '';
     const reported = found.roads.map(({ level, text, since }) => {
       // Some closures don't say so: Manitoba's are often "Caution on HWY-3A".
       const verb = level === 3 && !/clos/i.test(text) ? 'Reported closed' : 'Reported';
-      const when = since ? `${verb} ${day(since, zone) === day(now(), zone) ? '' : `${day(since, zone)} `}${shortClock(since, zone)}: ` : `${verb} now: `;
+      const when = since ? `${verb} ${day(since, zone) === day(now(), zone) ? '' : `${day(since, zone)} `}${shortClock(since, zone)}: ` : now() - reports.fetched > HOUR / 2 ? `${verb} at ${ago(reports.fetched)}: ` : `${verb} now: `;
       return `<span class="report${stale}" style="--r: var(--${level ? `report${level}` : 'clear'})">${escapeHtml(when + text)}</span>`;
     }).join('') + found.warnings.map((warning) => `<span class="warn">⚠︎ ${escapeHtml(warning)}</span>`).join('');
     return `<li data-index="${i}" style="--c: ${colour(weather)}">
@@ -1295,6 +1389,7 @@ const darkMode = matchMedia('(prefers-color-scheme: dark)');
 const mapStyle = () => MAP_STYLES + (darkMode.matches ? 'dark' : 'positron');
 let map = null;
 let mapLibrary = null;
+let blankMap = false; // whether the map behind the route couldn't be had
 let mapPlan = null;
 let mapRoute = null;
 
@@ -1323,6 +1418,12 @@ async function drawMap(plan) {
   }
   map.addControl(new maplibregl.NavigationControl({ showCompass: false }));
   map.on('style.load', paintRoute);
+  // With no signal and no map kept, the route is drawn on a blank one.
+  map.on('error', () => {
+    if (blankMap || map.getStyle()) return; // only a piece of it is missing
+    blankMap = true;
+    map.setStyle({ version: 8, sources: {}, layers: [] });
+  });
   map.on('click', 'others', ({ features }) => chooseRoute(features[0].properties.index));
   map.on('mouseenter', 'others', () => { map.getCanvas().style.cursor = 'pointer'; });
   map.on('mouseleave', 'others', () => { map.getCanvas().style.cursor = ''; });
@@ -1453,7 +1554,8 @@ async function resolveStops() {
 const tooFarAhead = () => beyondForecast(depart + tripSeconds(), stops[0].zone);
 
 let latestCheck = 0;
-let updateProblem = ''; // why the forecast on the page couldn't be brought up to date
+let outdated = false; // whether the forecast on the page couldn't be brought up to date
+const stillFrom = () => `Couldn't get a newer forecast, so this one is from ${ago(forecast.fetched)}.`;
 async function check(action) {
   const id = ++latestCheck;
   closeLists();
@@ -1467,29 +1569,40 @@ async function check(action) {
     if (!drive && depart < now() - 600) setDepart(Math.ceil(now() / 900) * 900);
     if (route?.key !== routeKey()) {
       setStatus('Finding the route…');
-      const found = await fetchRoutes();
+      if (routes.length) routeChoice = 0; // a saved trip keeps its road; new stops start from the fastest
+      const kept = await findKept();
       if (id !== latestCheck) return;
-      // A saved trip keeps its road; new stops start from the fastest.
-      routeChoice = routes.length || !found[routeChoice] ? 0 : routeChoice;
-      [routes, route, forecast] = [found, found[routeChoice], null];
+      let found = null;
+      if (!kept || now() - kept.routed > ROUTE_DAYS * 86400) {
+        found = await fetchRoutes().catch((error) => { if (!kept) throw error; });
+        if (id !== latestCheck) return;
+      }
+      if (found) {
+        if (!found[routeChoice]) routeChoice = 0;
+        [routes, route, forecast, routed] = [found, found[routeChoice], null, now()];
+      } else useKept(kept);
+      if (canDraw()) draw(); // what was kept, while the latest is on its way
     }
     if (!tooFarAhead()) {
       setStatus('Getting the forecast…');
       const found = await fetchForecast();
       if (id !== latestCheck) return;
       forecast = found;
-      updateProblem = '';
       loadReports(); // in the background; draws again when they're here
     }
+    outdated = false;
     draw();
+    keepTrip();
+    keepPage();
     showSelectedColumn();
     if (action) countAction(action);
   } catch (error) {
     if (error.service in FAILURES) countAction(FAILURES[error.service]);
     if (id !== latestCheck) return;
-    if (drive && forecast?.route === route && route.key === routeKey()) {
-      updateProblem = error.message; // on the road, an old forecast beats none
+    if (canDraw()) { // an old forecast beats none
+      outdated = true;
       draw();
+      if (!drive && drawn.worst) setStatus(stillFrom());
       return;
     }
     $('results').hidden = true;
@@ -1506,10 +1619,8 @@ async function check(action) {
 // already here, and fetch only when it's old or doesn't cover the drive.
 function update() {
   if (route?.key !== routeKey()) return;
-  const from = drive ? now() : depart;
-  const covered = forecast?.route === route && from >= forecast.from && from < forecast.from + (GRID_HOURS - 1) * HOUR;
-  if (tooFarAhead() || (covered && now() - forecast.fetched < HOUR / 2)) draw();
-  else check();
+  if (canDraw()) draw();
+  if (!tooFarAhead() && !(inWindow() && now() - forecast.fetched < HOUR / 2 && !outdated)) check();
 }
 
 function showSelectedColumn() {
@@ -1647,7 +1758,7 @@ async function leave() {
 
 function endDrive() {
   drive = null;
-  updateProblem = '';
+  outdated = false;
   forgetDrive();
   setDepart(upcoming(openTrip()?.depart ?? depart));
   drawTrips();
@@ -1701,7 +1812,7 @@ async function saveTrip(asNew) {
     depart,
     arrive: drawn.points.at(-1).at,
     zone: stops[0].zone,
-    seen: drawn.worst ? { text: headline(drawn), at: now() } : null,
+    seen: drawn.worst ? { text: headline(drawn), at: forecast.fetched } : null,
   };
   if (!storeTrips([...savedTrips().filter(({ id }) => id !== trip.id), trip])) {
     $('save-note').textContent = "This browser isn't letting the page save anything. Copy the link to this trip instead.";
@@ -1722,7 +1833,7 @@ async function openSaved(id) {
   const current = underWay?.trip === id ? underWay : null;
   if (!trip || !restore((current ?? trip).data)) return;
   drive = current;
-  updateProblem = '';
+  outdated = false;
   setOpen(trip);
   removed = null;
   [routes, route, forecast, reports] = [[], null, null, null];
@@ -1777,7 +1888,7 @@ function compareWithLastTime() {
   const differs = text && lastTime && lastTime.text !== text;
   $('before').hidden = !differs;
   $('before').textContent = differs ? `On ${day(lastTime.at, HERE_ZONE)} at ${clock(lastTime.at, HERE_ZONE)} the forecast was: ${lastTime.text}.` : '';
-  if (text) storeTrips(savedTrips().map((saved) => (saved.id === openId ? { ...saved, seen: { text, at: now() } } : saved)));
+  if (text) storeTrips(savedTrips().map((saved) => (saved.id === openId ? { ...saved, seen: { text, at: forecast.fetched } } : saved)));
 }
 
 $('save').addEventListener('click', ({ currentTarget }) => { if (currentTarget.getAttribute('aria-disabled') !== 'true') saveTrip(false); });
@@ -1789,6 +1900,7 @@ $('trips').addEventListener('click', ({ target }) => {
     const trips = savedTrips();
     removed = trips.find(({ id }) => id === forget) ?? null;
     if (storedDrive()?.trip === forget) forgetDrive();
+    if (removed) forgetKept(placesKey(new URLSearchParams(removed.data)));
     storeTrips(trips.filter(({ id }) => id !== forget));
     if (drive?.trip === forget) {
       endDrive();

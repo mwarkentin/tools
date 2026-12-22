@@ -4,7 +4,7 @@
 Each tool is copied with telemetry.js (Sentry) and analytics.js
 (Counterscale) inlined before its </head>, unless it opts out, and a
 <script> tag for footer.js added before its last </body>. footer.js,
-tools.json, static/'s icons and manifest (to the site's root), python/*.py
+tools.json, a tool's service worker (<tool>-sw.js), static/'s icons and manifest (to the site's root), python/*.py
 and macos/*.swift and *.sh are copied as they are. Anything not listed here
 (scripts, tests, Markdown, the two scripts' own files) never reaches the
 site.
@@ -80,6 +80,9 @@ def publish(site_dir: Path, root: Path = ROOT) -> list[str]:
     tools_json = root / "tools.json"
     if tools_json.exists():
         shutil.copy2(tools_json, site_dir / "tools.json")
+
+    for path in sorted(root.glob("*-sw.js")):
+        shutil.copy2(path, site_dir / path.name)
 
     for pattern in STATIC_FILES:
         for path in sorted((root / STATIC).glob(pattern)):
