@@ -35,7 +35,8 @@ def test_keeps_gas_and_what_is_beside_it(tmp_path):
     # Twice, as neighbouring extracts repeat what's on their border.
     subprocess.run([sys.executable, ROOT / "scripts/build_stops.py", out, extract, extract], check=True, capture_output=True)
 
-    assert json.loads((out / "index.json").read_text("utf-8"))["tiles"] == ["44_-77", "45_-77"]
+    index = json.loads((out / "index.json").read_text("utf-8"))
+    assert (index["tiles"], index["gas"]) == (["44_-77", "45_-77"], 2)
     assert json.loads((out / "44_-77.json").read_text("utf-8")) == [
         [GAS, "Esso", 44.26, -76.5, "24/7"],
         [COFFEE, "Café du Coin", 44.999, -76.002],  # its gas is over the tile's edge
@@ -43,6 +44,22 @@ def test_keeps_gas_and_what_is_beside_it(tmp_path):
     ]
     # A station drawn as a building is at the middle of its corners.
     assert json.loads((out / "45_-77.json").read_text("utf-8")) == [[GAS, "Petro-Canada", 45.002, -76.002]]
+
+
+def test_puts_regions_together(tmp_path):
+    def build(out, *sources):
+        subprocess.run([sys.executable, ROOT / "scripts/build_stops.py", tmp_path / out, *sources], check=True, capture_output=True)
+
+    north, south = tmp_path / "north.osm", tmp_path / "south.osm"
+    north.write_text(EXTRACT, "utf-8")
+    south.write_text(EXTRACT.replace("Esso", "Shell").replace("24/7", "Mo-Su 06:00-22:00"), "utf-8")
+    build("north", north)
+    build("south", south)
+    build("both", tmp_path / "north", tmp_path / "south")
+    rows = json.loads((tmp_path / "both/44_-77.json").read_text("utf-8"))
+    assert [row[1] for row in rows] == ["Esso", "Shell", "Café du Coin", "Tim Hortons"]  # the rest are the same in both
+    assert rows[1][4] == "Mo-Su 06:00-22:00"
+    assert json.loads((tmp_path / "both/index.json").read_text("utf-8"))["gas"] == 3
 
 
 @pytest.mark.parametrize(("tags", "kinds"), [

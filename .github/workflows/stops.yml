@@ -11,7 +11,7 @@ name: Places to stop
 
 on:
   schedule:
-    - cron: '23 7 5 * *'
+    - cron: '23 7 5-7 * *'
   workflow_dispatch:
   push:
     branches: [main]
@@ -27,36 +27,54 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
+  # The 6th and 7th are spare tries, for when Geofabrik refuses the machine
+  # GitHub gives us, as it does some of them.
+  due:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
-    env:
-      # Geofabrik's extracts, under north-america/, separated by spaces.
-      EXTRACTS: canada
+    outputs:
+      done: ${{ steps.last.outputs.done }}
+    steps:
+      - name: See if this month's is done
+        id: last
+        if: github.event_name == 'schedule'
+        run: |
+          date="$(curl -fsS --retry 3 https://tools.michaelwarkentin.com/stops/index.json | jq -r .date || true)"
+          echo "The site's places are from ${date:-never}"
+          if [[ "$date" > "$(date -d '7 days ago' +%F)" ]]; then echo done=true >> "$GITHUB_OUTPUT"; fi
+
+  build:
+    needs: due
+    if: needs.due.outputs.done != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.2.0
-      - name: Download OpenStreetMap's data
-        run: |
-          mkdir -p extracts && cd extracts
-          for name in $EXTRACTS; do
-            file="$(basename "$name")-latest.osm.pbf"
-            url="https://download.geofabrik.de/north-america/$name-latest.osm.pbf"
-            curl -fsSL --retry 3 --retry-all-errors -o "$file" "$url"
-            curl -fsSL --retry 3 --retry-all-errors "$url.md5" | awk -v file="$file" '{print $1 "  " file}' | md5sum -c
-          done
-          ls -l
-      - name: Pick out the places
+      # One at a time, on one machine: Geofabrik's downloads are free, there
+      # isn't room for them all at once, and each machine might be refused.
+      - name: Pick out the places from OpenStreetMap's data
         run: |
           set -o pipefail
-          uv run --locked --no-dev --group stops scripts/build_stops.py stops extracts/*.osm.pbf | tee -a "$GITHUB_STEP_SUMMARY"
-      # Canada alone has over 10,000 gas stations, so far fewer means something
-      # went wrong, and last month's data is better.
-      - name: Check there's enough of it
+          for extract in canada us-northeast us-midwest us-south us-west us-pacific; do
+            echo "::group::$extract"
+            file="$extract-latest.osm.pbf"
+            url="https://download.geofabrik.de/north-america/$file"
+            curl -fsSL --retry 5 --retry-all-errors -o "$file" "$url"
+            curl -fsSL --retry 5 --retry-all-errors "$url.md5" | awk -v file="$file" '{print $1 "  " file}' | md5sum -c
+            ls -l "$file"
+            uv run --locked --no-dev --group stops scripts/build_stops.py "regions/$extract" "$file"
+            rm "$file"
+            echo "::endgroup::"
+          done
+          uv run --locked --no-dev --group stops scripts/build_stops.py stops regions/* | tee -a "$GITHUB_STEP_SUMMARY"
+      # Places don't vanish by the thousand, so far fewer than last time means
+      # something went wrong, and last month's data is better.
+      - name: Check nothing's gone missing
         run: |
-          gas="$(cat stops/*_*.json | jq -s '[.[][] | select(.[0] % 2 == 1)] | length')"
-          echo "$gas gas stations"
-          [ "$gas" -ge 5000 ]
+          last="$(curl -fsS --retry 3 https://tools.michaelwarkentin.com/stops/index.json | jq '.gas // 0' || echo 0)"
+          gas="$(jq .gas stops/index.json)"
+          echo "$gas gas stations, and $last last time"
+          [ "$gas" -ge 50000 ] && [ "$gas" -ge "$((last * 9 / 10))" ]
       - run: tar -czf stops.tar.gz stops && ls -l stops.tar.gz
       - uses: actions/upload-artifact@v7
         with:
