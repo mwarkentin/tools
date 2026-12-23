@@ -287,6 +287,28 @@ def test_says_when_location_is_blocked(page: Page, site_url, requests):
     expect(page.locator("#locate")).to_be_enabled()
 
 
+def test_help_opens_at_what_it_is_beside(page: Page, site_url, requests):
+    page.set_viewport_size({"width": 375, "height": 740})
+    page.goto(site_url + trip(TORONTO, MONTREAL))
+    help_box = page.get_by_role("dialog", name="Help")
+    expect(help_box).to_be_hidden()
+    page.get_by_role("button", name="Help", exact=True).click()
+    expect(help_box.get_by_role("heading", name="Planning a trip")).to_be_in_viewport()
+    page.get_by_role("button", name="Close help").click()
+    expect(help_box).to_be_hidden()
+
+    page.get_by_role("button", name="Help with comparing departure times").click()
+    expect(help_box.get_by_text("Each column is the whole drive")).to_be_in_viewport()
+    expect(help_box.get_by_role("heading", name="Planning a trip")).not_to_be_in_viewport()
+    page.mouse.click(5, 5)  # outside it
+    expect(help_box).to_be_hidden()
+
+    page.get_by_role("button", name="Help", exact=True).click()  # from the top again
+    expect(help_box.get_by_role("heading", name="Planning a trip")).to_be_in_viewport()
+    page.keyboard.press("Escape")
+    expect(help_box).to_be_hidden()
+
+
 SAINT_HYACINTHE = "45.6308,-72.9570,America/Toronto,0,Saint-Hyacinthe"
 SAINT_JOHN = "45.2733,-66.0633,America/Moncton,0,Saint John"
 THROUGH_MAINE = [(-72.957, 45.631), (-71.893, 45.400), (-70.250, 45.600), (-68.778, 44.801), (-67.277, 45.191), (-66.063, 45.273)]
@@ -321,6 +343,7 @@ def test_offers_other_roads_and_keeps_the_one_picked(page: Page, site_url, reque
     expect(options).to_have_count(2)
     assert "alternatives=3" in asked[0]
     maine, canada = options.nth(0), options.nth(1)
+    expect(page.locator(".map-side #route-options")).to_be_visible()
     expect(maine).to_contain_text("Fastest, 8 h 30 min, 808 km")
     expect(canada).to_contain_text("9 h 45 min, 926 km")
     expect(canada).to_contain_text("Via Lévis and Fredericton")
