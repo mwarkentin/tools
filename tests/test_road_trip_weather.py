@@ -848,6 +848,74 @@ def test_the_map_draws_a_trip_past_the_forecast(page: Page, site_url, requests, 
     assert errors == []
 
 
+NEXT_LEG = "#saving [data-next-leg]"
+
+
+def test_plans_the_next_leg_from_where_this_one_ends(page: Page, site_url, requests):
+    page.goto(site_url + leaving(trip(TORONTO, KINGSTON, SAINT_JOHN, pace="1.25"), "2026-12-23T14:00:00Z"))
+    expect(page.locator("#facts")).to_contain_text("Leave Wed, Dec 23 at 9:00 AM")
+    page.click(NEXT_LEG)
+    expect(page.locator("#stops .stop")).to_have_count(2)
+    expect(page.locator("#stop-0")).to_have_value("Saint John")
+    expect(page.locator("#stop-1")).to_have_value("")
+    expect(page.locator("#stop-1")).to_be_focused()
+    expect(page.locator("#depart")).to_have_value("2026-12-24T09:00")  # the next morning, there
+    expect(page.locator("#pace")).to_have_value("1.25")
+    expect(page.locator("#results")).to_be_hidden()
+    expect(page.locator("#save")).to_be_hidden()
+    expect(page.locator("#status")).to_have_text("Toronto to Saint John via Kingston is in My trips. Where to from Saint John?")
+    expect(page.locator(SAVED)).to_have_count(1)
+    expect(page.locator(SAVED)).to_have_attribute("aria-current", "false")
+
+    page.fill("#stop-1", "Saint Hyacinthe, QC")
+    page.click("#check")
+    expect(page.locator("#save")).to_have_text("Save this trip")
+    page.click("#save")
+    expect(page.locator(SAVED)).to_have_count(2)
+    expect(page.locator(SAVED).nth(0)).to_contain_text("Toronto to Saint John via Kingston")
+    expect(page.locator(SAVED).nth(1)).to_contain_text(re.compile(r"Saint John to Saint-Hyacinthe\s*Thu, Dec 24 at 9:00 AM"))
+
+    # From a saved trip, nothing more is saved.
+    page.click(NEXT_LEG)
+    expect(page.locator("#stop-0")).to_have_value("Saint-Hyacinthe")
+    expect(page.locator("#depart")).to_have_value("2026-12-25T09:00")
+    expect(page.locator(SAVED)).to_have_count(2)
+
+
+def test_the_next_leg_keeps_changes_to_this_one(page: Page, site_url, requests):
+    page.goto(site_url + leaving(trip(TORONTO, MONTREAL), "2026-12-23T14:00:00Z"))
+    page.click("#save")
+    page.locator('#grid .col[aria-label^="Leave Wed, Dec 23, 11 AM"]').click()
+    page.fill("#stop-0", "Bradford, ON")
+    page.click(NEXT_LEG)  # without checking the route first
+    expect(page.locator("#stop-0")).to_have_value("Montréal")
+    expect(page.locator("#depart")).to_have_value("2026-12-24T11:00")
+    expect(page.locator(SAVED)).to_have_count(1)
+    expect(page.locator(SAVED)).to_contain_text("Bradford to Montréal")
+    expect(page.locator(SAVED)).to_contain_text("11:00 AM")
+
+
+def test_the_next_leg_leaves_a_trip_already_driven_as_it_was(page: Page, site_url, requests):
+    page.goto(site_url + trip(TORONTO, MONTREAL))
+    page.click("#save")
+    page.clock.set_fixed_time("2026-12-21T02:00:00Z")  # that evening
+    reopen(page, f"{site_url}/road-trip-weather")
+    expect(page.locator("#save")).to_have_text("Save changes")  # it's moved to the next hour
+    page.click(NEXT_LEG)
+    expect(page.locator("#depart")).to_have_value("2026-12-21T09:00")
+    page.click("#past summary")
+    expect(page.locator("#past-trips .trip")).to_contain_text("Sun, Dec 20 at 9:00 AM")
+    expect(page.locator(SAVED)).to_have_count(0)
+
+
+def test_there_is_no_next_leg_if_this_one_cannot_be_saved(page: Page, site_url, requests):
+    page.add_init_script("Storage.prototype.setItem = () => { throw new Error('full'); }")
+    page.goto(site_url + trip(TORONTO, MONTREAL))
+    page.click(NEXT_LEG)
+    expect(page.locator("#save-note")).to_contain_text("Copy the link to this trip instead")
+    expect(page.locator("#stop-0")).to_have_value("Toronto")
+
+
 # ---- On the road
 
 ROAD_NOTE = "#progress"
@@ -1051,6 +1119,24 @@ def test_looking_at_another_trip_on_the_way(page: Page, site_url, requests):
     page.get_by_role("button", name="Remove Toronto to Montréal").click()
     expect(page.locator("#driving")).to_be_hidden()
     assert page.evaluate("localStorage.getItem('road-trip-weather:drive')") is None
+
+
+def test_planning_the_next_leg_on_the_way(page: Page, site_url, requests):
+    set_out(page, site_url + trip(TORONTO, MONTREAL))
+    page.click("#driving [data-next-leg]")
+    expect(page.locator("#stop-0")).to_have_value("Montréal")
+    expect(page.locator("#depart")).to_have_value("2026-12-21T09:00")
+    expect(page.locator("label[for=depart]")).to_have_text("Leave at")
+    page.fill("#stop-1", "Saint Hyacinthe, QC")
+    page.click("#check")
+    expect(page.locator("#facts")).to_contain_text("Leave Mon, Dec 21 at 9:00 AM")
+    expect(page.locator("#driving")).to_be_hidden()
+    page.click("#save")
+
+    page.locator(SAVED, has_text="On the road since").click()  # the drive is still under way
+    expect(page.locator("#facts")).to_contain_text("Arrive at 12:00 PM.")
+    expect(page.locator("#driving")).to_be_visible()
+    expect(page.locator(SAVED)).to_have_count(2)
 
 
 def test_changing_the_stops_on_the_way(page: Page, site_url, requests):
