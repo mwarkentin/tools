@@ -71,10 +71,11 @@ which lists them and says what day the data is from.
 - **Building it:** the **Places to stop** workflow
   (`.github/workflows/stops.yml`) runs on the 5th of each month, and when it
   or `scripts/build_stops.py` changes. It downloads
-  [Geofabrik's](https://download.geofabrik.de/north-america.html) extracts,
-  keeps the gas stations and the coffee and food within 500 m of one, and
-  puts the result on the `stops-data` release as `stops.tar.gz`. Then it
-  starts a deploy. To cover somewhere else, add its extract to `EXTRACTS`.
+  [Geofabrik's](https://download.geofabrik.de/north-america.html) extracts
+  for Canada and the US, a region to a job, keeps the gas stations and the
+  coffee and food within 500 m of one, and puts the regions together on the
+  `stops-data` release as `stops.tar.gz`. Then it starts a deploy. To cover
+  somewhere else, add its extract to the `region` job.
 - **Serving it:** the deploy and preview workflows download that file into
   the built site (`scripts/fetch_stops.sh`), so the data is never committed.
   A local build has none.

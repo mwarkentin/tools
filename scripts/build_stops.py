@@ -8,7 +8,7 @@ per degree of latitude and longitude, so the page only fetches the few it
 needs. The "Places to stop" workflow runs it once a month; see Places to stop
 in site/README.md.
 
-    stops/index.json    {"date": "2026-12-20", "tiles": ["44_-77", ...]}
+    stops/index.json    {"date": "2026-12-20", "gas": 12573, "tiles": ["44_-77", ...]}
     stops/44_-77.json   [[kinds, name, lat, lon, opening hours], ...]
 
 kinds adds up GAS, COFFEE and FOOD. A tile is named by its south-west corner.
@@ -16,6 +16,7 @@ kinds adds up GAS, COFFEE and FOOD. A tile is named by its south-west corner.
 The data is (c) OpenStreetMap contributors, under the ODbL.
 
 Usage: build_stops.py OUT_DIR EXTRACT.osm.pbf...
+       build_stops.py OUT_DIR DIR...      puts together what earlier runs made
 """
 
 from __future__ import annotations
@@ -92,6 +93,13 @@ def read(path: str) -> tuple[list[list], str]:
     return places, date
 
 
+def read_built(folder: Path) -> tuple[list[list], str]:
+    """The places an earlier run kept, and the day their data is from."""
+    index = json.loads((folder / "index.json").read_text("utf-8"))
+    rows = [row for tile in index["tiles"] for row in json.loads((folder / f"{tile}.json").read_text("utf-8"))]
+    return [[*row, ""][:5] for row in rows], index["date"]
+
+
 def beside_gas(places: list[list]) -> list[list]:
     """The gas stations, and what's within a walk of one."""
     cells = defaultdict(list)
@@ -119,13 +127,14 @@ def write(places: list[list], date: str, out: Path) -> dict[str, int]:
         lat, lon = round(lat, 5), round(lon, 5)
         tiles[f"{math.floor(lat)}_{math.floor(lon)}"].add((kind, name, lat, lon, hours))
     out.mkdir(parents=True, exist_ok=True)
-    sizes = {}
+    sizes, gas = {}, 0
     for tile, found in sorted(tiles.items()):
+        gas += sum(1 for place in found if place[0] & GAS)
         rows = [list(place) if place[4] else list(place[:4]) for place in sorted(found)]
         text = json.dumps(rows, ensure_ascii=False, separators=(",", ":"))
         (out / f"{tile}.json").write_text(text, "utf-8")
         sizes[tile] = len(text.encode())
-    (out / "index.json").write_text(json.dumps({"date": date, "tiles": list(sizes)}), "utf-8")
+    (out / "index.json").write_text(json.dumps({"date": date, "gas": gas, "tiles": list(sizes)}), "utf-8")
     return sizes
 
 
@@ -135,14 +144,14 @@ def main() -> None:
     out, extracts = Path(sys.argv[1]), sys.argv[2:]
     places, dates = [], []
     for path in extracts:
-        found, date = read(path)
+        found, date = read_built(Path(path)) if Path(path).is_dir() else read(path)
         places += found
         dates.append(date)
     kept = beside_gas(places)
     sizes = write(kept, min(dates), out)
-    gas = sum(1 for place in kept if place[0] & GAS)
-    print(f"{gas} gas stations and {len(kept) - gas} places beside them, from {min(dates) or 'an unknown date'}")
-    print(f"{len(sizes)} tiles, {sum(sizes.values()) / 1e6:.1f} MB in all, the largest {max(sizes.values()) / 1e3:.0f} KB ({max(sizes, key=sizes.get)})")
+    gas = json.loads((out / "index.json").read_text("utf-8"))["gas"]
+    print(f"{gas:,} gas stations and about {len(kept) - gas:,} places beside them, from {min(dates) or 'an unknown date'}")
+    print(f"{len(sizes):,} tiles, {sum(sizes.values()) / 1e6:.1f} MB in all, the largest {max(sizes.values()) / 1e3:,.0f} KB ({max(sizes, key=sizes.get)})")
 
 
 if __name__ == "__main__":
