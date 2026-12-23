@@ -6,7 +6,9 @@ requires-python = ">=3.12"
 dependencies = ["markdown"]
 
 [dependency-groups]
-dev = ["pytest", "pytest-playwright"]
+# Reads OpenStreetMap extracts, for scripts/build_stops.py.
+stops = ["osmium"]
+dev = ["pytest", "pytest-playwright", { include-group = "stops" }]
 
 [tool.uv]
 package = false
