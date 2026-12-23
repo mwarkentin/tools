@@ -201,6 +201,14 @@
   #itinerary li.pause { min-height: 54px; }
   #itinerary li.pause time, .pause .place span { color: var(--muted); }
   .pause .road { margin-block: 3px; background: radial-gradient(circle, var(--muted) 0 1.6px, transparent 2.1px) center top / 6px 8px repeat-y; }
+  .pause:has(.spots) .road { grid-area: 1 / 2 / 3 / 3; }
+  .spots { grid-column: 3 / -1; padding-bottom: 14px; line-height: 1.3; }
+  .spots .plain { height: 40px; font-size: 0.95rem; }
+  .spots ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+  #itinerary .spots li { display: block; min-height: 0; }
+  .spots li > span { display: block; color: var(--muted); font-size: 0.95rem; }
+  .spots .buttons { margin-top: 6px; align-items: center; gap: 6px 14px; }
+  .spots a { color: inherit; padding-block: 8px; }
   #itinerary li:has(+ .pause) .road { border-radius: 0 0 11px 11px; }
   #itinerary .pause + li .road { border-radius: 11px 11px 0 0; }
   #itinerary time { text-align: right; font-weight: 600; font-size: 0.95rem; line-height: 1.2; white-space: nowrap; }
@@ -411,7 +419,7 @@
 
   <section class="band wrap credits">
     <p class="note">No road report doesn't mean a clear road: before you leave, check your provincial or state 511 service for closures and surface conditions.</p>
-    <p class="note">Road reports from <a href="https://www.donneesquebec.ca/recherche/dataset/condition-routiere-hivernale-du-reseau-routier-mtq">Transports Québec</a> (CC BY 4.0), <a href="https://www.drivebc.ca/">DriveBC</a> (Open Government Licence – British Columbia) and the 511 services named with the forecast. Weather warnings from <a href="https://weather.gc.ca/">Environment and Climate Change Canada</a> and the US <a href="https://www.weather.gov/">National Weather Service</a>. Weather and place search by <a href="https://open-meteo.com/">Open-Meteo</a> (CC BY 4.0). Routes by <a href="https://project-osrm.org/">OSRM</a> and <a href="https://routing.openstreetmap.de/about.html">FOSSGIS</a>, data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (<a href="https://www.openstreetmap.org/fixthemap">fix the map</a>). Map by <a href="https://openfreemap.org/">OpenFreeMap</a>. Town names from <a href="https://www.geonames.org/">GeoNames</a> (CC BY 4.0).</p>
+    <p class="note">Road reports from <a href="https://www.donneesquebec.ca/recherche/dataset/condition-routiere-hivernale-du-reseau-routier-mtq">Transports Québec</a> (CC BY 4.0), <a href="https://www.drivebc.ca/">DriveBC</a> (Open Government Licence – British Columbia) and the 511 services named with the forecast. Weather warnings from <a href="https://weather.gc.ca/">Environment and Climate Change Canada</a> and the US <a href="https://www.weather.gov/">National Weather Service</a>. Weather and place search by <a href="https://open-meteo.com/">Open-Meteo</a> (CC BY 4.0). Routes by <a href="https://project-osrm.org/">OSRM</a> and <a href="https://routing.openstreetmap.de/about.html">FOSSGIS</a>, data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (<a href="https://www.openstreetmap.org/fixthemap">fix the map</a>), as are places to stop. Map by <a href="https://openfreemap.org/">OpenFreeMap</a>. Town names from <a href="https://www.geonames.org/">GeoNames</a> (CC BY 4.0).</p>
   </section>
 
   <dialog id="help" aria-labelledby="help-title">
@@ -435,6 +443,11 @@
         <h3>Comparing departure times</h3>
         <p>Each column is the whole drive, start at the top and arrival at the bottom, if you leave at that hour. Pick a column to use it.</p>
         <p>Dark colours mean 4 mm of rain or 1 cm of snow in an hour, any freezing rain, thunderstorms, gusts of 90 km/h, or visibility under 500 m. Light colours start at 0.1 mm of rain, any snow, gusts of 60 km/h, or visibility under 2 km.</p>
+      </section>
+      <section>
+        <h3>Places to stop</h3>
+        <p>Find places to stop, on a break in Along the way, looks for gas with coffee and food beside it, within 20 minutes of each break. Stop here adds one to the trip in place of the break.</p>
+        <p>They come from OpenStreetMap, for Canada only so far, and are up to a month old. Ones it says are closed when you'd get there are left out, but it often doesn't know the hours, so check before counting on one.</p>
       </section>
       <section>
         <h3>Road reports</h3>
@@ -1059,11 +1072,11 @@ function timeline(time, position = null) {
   return samples.map((sample, i) => {
     const taken = breaks.filter((at) => at < sample.time - 0.01).length;
     const at = sample.here ? now() : late(time + sample.time * pace() + restBefore(sample.leg) + taken * breakLength());
-    // The breaks between this point and the next, as the times they start.
+    // The breaks between this point and the next: when each starts, and how far along the route.
     const pauses = breaks.flatMap((b, k) => {
       if (b < sample.time - 0.01 || samples[i + 1]?.time <= b + 0.01) return [];
-      return [late(time + b * pace() + restBefore(route.legEnds.findIndex((end) => end > b)) + k * breakLength())];
-    }).filter((from) => !position || from > now()); // one already started may be over
+      return [{ from: late(time + b * pace() + restBefore(route.legEnds.findIndex((end) => end > b)) + k * breakLength()), along: b }];
+    }).filter(({ from }) => !position || from > now()); // one already started may be over
     // Only the forecast knows the time zone between stops; without it, use the last stop's.
     const zone = forecast?.route === route ? forecast.places[sample.index].zone : stops[sample.stop ?? sample.leg].zone;
     // Each point stands for the road halfway to its neighbours.
@@ -1418,12 +1431,13 @@ function details(weather) {
 
 const shortClock = (time, zone) => clock(time, zone).replace(/\.(?=m|$)/gi, '');
 
-function pauseRow(what, from, seconds, zone) {
+function pauseRow(what, from, seconds, zone, extra = '') {
   return `<li class="pause">
     <time>${escapeHtml(shortClock(from, zone))}</time>
     <div class="road"></div>
     <svg class="icon" aria-hidden="true"><use href="#cup"/></svg>
     <div class="place"><b>${what} for ${duration(seconds)}</b><span>Back on the road at ${escapeHtml(shortClock(from + seconds, zone))}</span></div>
+    ${extra}
   </li>`;
 }
 
@@ -1436,7 +1450,7 @@ function drawItinerary({ points }) {
     if (zoneOffset(at, zone) !== zoneOffset(at, previous.zone)) notes.push(format(at, zone, { hour: 'numeric', timeZoneName: 'short' }).split(/\s/).at(-1));
     const middle = stop > 0 && stop < stops.length - 1;
     const rests = (middle && stops[stop].rest ? pauseRow('Stop', at, stops[stop].rest * 60, zone) : '')
-      + pauses.map((from) => pauseRow('Break', from, breakLength(), zone)).join('');
+      + pauses.map((pause) => pauseRow('Break', pause.from, breakLength(), zone, spotsNear(pause, zone))).join('');
     const title = here ? `You, ${name ? `near ${name}` : `${distance(km)} in`}` : name ? `Near ${name}` : `${distance(km)} in`;
     const found = weather ? reportsAt(point) : { roads: [], warnings: [] };
     const stale = at > (reports?.fetched ?? 0) + REPORT_HOURS * HOUR ? ' stale' : '';
@@ -1455,6 +1469,170 @@ function drawItinerary({ points }) {
       <div class="temp">${weather ? degrees(weather.temperature) : ''}${weather && Math.abs(weather.feelsLike - weather.temperature) >= 3 ? `<small>feels ${degrees(weather.feelsLike)}</small>` : ''}</div>
     </li>${rests}`;
   }).join('');
+}
+
+// ---- Places to stop ----
+// Gas, with coffee and food beside it, near each break. The places are the
+// site's own copy of OpenStreetMap's, a file for each degree (see Places to
+// stop in site/README.md), and the routers say how far out of the way each is.
+
+const [GAS, COFFEE, FOOD] = [1, 2, 4];
+const EITHER_WAY = 1200; // seconds of driving before or after a break
+const ASIDE = 2500; // metres from the route
+const TOGETHER = 500; // metres from the gas
+let spots = null; // { route, breaks, loading, failed, near: spots by break }
+
+const breaksKey = () => timedBreaks().map(Math.round).join();
+const metresBetween = (a, b) => kmBetween(a, b) * 1000;
+
+const placeFiles = new Map();
+function placeFile(name) {
+  if (!placeFiles.has(name)) {
+    const file = fetchJson(`/stops/${name}.json`, 'places');
+    placeFiles.set(name, file);
+    file.catch(() => placeFiles.delete(name)); // so that it can be tried again
+  }
+  return placeFiles.get(name);
+}
+
+// The gas stations near a break, each with what's beside it, the best few first.
+async function spotsBeside(along) {
+  const { line, times } = route;
+  const reach = EITHER_WAY / pace();
+  const first = Math.max(0, times.findIndex((time) => time >= along - reach));
+  const past = times.findIndex((time) => time > along + reach);
+  const last = past < 0 ? times.length - 1 : past;
+  const stretch = { line: line.slice(first, last + 1), times: times.slice(first, last + 1) };
+  stretch.edges = edgeIndex(stretch.line);
+  const [lons, lats] = [0, 1].map((axis) => stretch.line.map((point) => point[axis]));
+  const range = (values) => {
+    const [from, to] = [Math.floor(Math.min(...values) - 0.04), Math.floor(Math.max(...values) + 0.04)];
+    return Array.from({ length: to - from + 1 }, (_, i) => from + i);
+  };
+  const { tiles } = await placeFile('index');
+  const names = range(lats).flatMap((lat) => range(lons).map((lon) => `${lat}_${lon}`)).filter((name) => tiles.includes(name));
+  const rows = (await Promise.all(names.map(placeFile))).flat();
+  const places = rows.flatMap(([kinds, name, lat, lon, hours = '']) => {
+    const { metres, time } = nearRoute([lon, lat], stretch);
+    return metres <= ASIDE ? [{ kinds, name, lat, lon, hours, metres, time }] : [];
+  });
+  let gas = places.filter(({ kinds }) => kinds & GAS).map((station) => {
+    const beside = places.filter((place) => metresBetween(place, station) <= TOGETHER)
+      .sort((a, b) => metresBetween(a, station) - metresBetween(b, station));
+    const has = beside.reduce((all, { kinds }) => all | kinds, 0);
+    const cost = station.metres / 1000 + (Math.abs(station.time - along) / EITHER_WAY) * 2 + (has & COFFEE ? 0 : 3) + (has & FOOD ? 0 : 3);
+    return { ...station, beside, cost };
+  }).sort((a, b) => a.cost - b.cost);
+  const picked = [];
+  while (gas.length && picked.length < 8) {
+    const [best] = gas;
+    picked.push(best);
+    gas = gas.filter((station) => metresBetween(station, best) > 1500); // another place altogether
+  }
+  return { along, from: { time: stretch.times[0], at: stretch.line[0] }, to: { time: stretch.times.at(-1), at: stretch.line.at(-1) }, spots: picked };
+}
+
+// Fills in how many seconds each spot adds to the drive, in one request. Unlike
+// a distance, that knows about rivers, and the far side of a divided highway.
+async function addDetours(groups) {
+  const points = groups.flatMap(({ from, to, spots: found }) => [from.at, to.at, ...found.map(({ lat, lon }) => [lon, lat])]);
+  const path = `/table/v1/driving/${points.map(([lon, lat]) => `${lon.toFixed(5)},${lat.toFixed(5)}`).join(';')}?annotations=duration`;
+  const { durations } = await fetchJson(ROUTERS[0] + path, 'routing', 1).catch(() => fetchJson(ROUTERS[1] + path, 'routing', 1));
+  let start = 0;
+  for (const { from, to, spots: found } of groups) {
+    found.forEach((spot, i) => {
+      const [there, back] = [durations[start][start + 2 + i], durations[start + 2 + i][start + 1]];
+      spot.detour = there === null || back === null ? Infinity : Math.max(0, there + back - (to.time - from.time));
+    });
+    start += found.length + 2;
+  }
+}
+
+async function findSpots() {
+  const current = { route, breaks: breaksKey(), loading: true, failed: false, near: new Map() };
+  spots = current;
+  drawItinerary(drawn);
+  try {
+    const groups = (await Promise.all(timedBreaks().slice(0, 10).map(spotsBeside))).filter(({ spots: found }) => found.length);
+    if (groups.length) await addDetours(groups).catch(() => {}); // then go by distance
+    for (const { along, spots: found } of groups) current.near.set(Math.round(along), found);
+  } catch {
+    current.failed = true;
+  }
+  current.loading = false;
+  if (spots === current && route === current.route) drawItinerary(drawn);
+}
+
+// Whether a place is open at a time, from OpenStreetMap's opening hours, or
+// null if they're missing or say more than days and times.
+function openAt(hours, time, zone) {
+  if (hours === '24/7') return true;
+  const DAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
+  const local = toLocal(time, zone);
+  const today = (new Date(`${local}Z`).getUTCDay() + 6) % 7;
+  const minute = Number(local.slice(11, 13)) * 60 + Number(local.slice(14, 16));
+  const week = Array(7).fill(null); // each day's times, as pairs of minutes
+  for (const rule of hours.split(';').map((text) => text.trim()).filter(Boolean)) {
+    if (/^PH\b/.test(rule)) continue; // holidays
+    const [, days, times] = rule.match(/^((?:(?:Mo|Tu|We|Th|Fr|Sa|Su)(?:-(?:Mo|Tu|We|Th|Fr|Sa|Su))?,?\s*)*)(off|closed|(?:\d\d?:\d\d-\d\d?:\d\d,?\s*)+)$/) ?? [];
+    if (!times) return null;
+    const ranges = [...times.matchAll(/(\d+):(\d+)-(\d+):(\d+)/g)].map(([, a, b, c, d]) => [a * 60 + Number(b), c * 60 + Number(d)]);
+    const on = days.trim() ? days.split(',').map((text) => text.trim()).filter(Boolean) : ['Mo-Su'];
+    for (const span of on) {
+      const [from, to = from] = span.split('-').map((name) => DAYS.indexOf(name));
+      for (let i = 0; i <= (to - from + 7) % 7; i++) week[(from + i) % 7] = ranges;
+    }
+  }
+  if (week.every((ranges) => ranges === null)) return null;
+  const yesterday = week[(today + 6) % 7] ?? [];
+  return (week[today] ?? []).some(([from, to]) => minute >= from && (minute < to || to <= from))
+    || yesterday.some(([from, to]) => to <= from && minute < to);
+}
+
+// The best three for a break, given when the drive gets there: leaving out
+// what's shut, then the least out of the way, preferring coffee and food too.
+function bestSpots({ from, along }, zone) {
+  return (spots.near.get(Math.round(along)) ?? []).map((spot) => {
+    const extra = spot.detour === undefined ? (spot.metres / 1000) * 120 : spot.detour;
+    const at = from + (spot.time - along + extra / 2) * pace();
+    const open = spot.beside.filter(({ hours }) => openAt(hours, at, zone) !== false);
+    const has = open.reduce((all, { kinds }) => all | kinds, 0);
+    const cost = extra / 60 + Math.abs(spot.time - along) / 240 + (has & COFFEE ? 0 : 5) + (has & FOOD ? 0 : 7);
+    return { spot, at, extra, open, has, cost };
+  }).filter(({ has, extra }) => has & GAS && extra <= 900).sort((a, b) => a.cost - b.cost).slice(0, 3);
+}
+
+function spotsNear(pause, zone) {
+  const box = (html) => `<div class="spots">${html}</div>`;
+  const button = (text) => `<button type="button" class="plain" data-find-spots>${text}</button>`;
+  if (spots?.route !== route || spots.breaks !== breaksKey()) return box(button('Find places to stop'));
+  if (spots.loading) return box('<span class="note">Looking for gas, coffee and food…</span>');
+  if (spots.failed) return box(`<p class="note">Couldn't look for places to stop.</p>${button('Try again')}`);
+  const best = bestSpots(pause, zone);
+  if (!best.length) return box('<span class="note">No gas found within 20 minutes of this break. Only places in Canada are listed so far.</span>');
+  return box(`<ul>${best.map(({ spot, at, open }) => {
+    const pick = (kind) => open.filter(({ kinds }) => kinds & kind);
+    const names = [...new Set([pick(GAS)[0], pick(COFFEE)[0], ...pick(FOOD)].filter(Boolean).map(({ name }) => name || 'Gas station'))].slice(0, 4);
+    const town = nearestTown(spot.lat, spot.lon, 1);
+    const minutes = Math.round((spot.detour * pace()) / 60);
+    const off = spot.detour === undefined ? `${distance(Math.max(1, spot.metres / 1000))} off your route` : minutes < 2 ? 'on your way' : `${minutes} min out of your way`;
+    const stop = { name: [names[0], town].filter(Boolean).join(', '), lat: spot.lat, lon: spot.lon, zone, time: spot.time };
+    return `<li><b>${escapeHtml(town ?? names[0])}</b>, ${escapeHtml(shortClock(at, zone))}, ${escapeHtml(off)}
+      <span>${escapeHtml(names.join(', '))}</span>
+      <div class="buttons"><button type="button" class="plain" data-stop-here="${escapeHtml(JSON.stringify(stop))}"${stops.length >= 10 ? ' disabled' : ''} aria-label="Stop here: ${escapeHtml(stop.name)}">Stop here</button><a href="${escapeHtml(mapsLink(stop))}" target="_blank" rel="noopener">Open in Maps</a></div></li>`;
+  }).join('')}</ul>`);
+}
+
+const mapsLink = ({ name, lat, lon }) => (/iPhone|iPad|Macintosh/.test(navigator.userAgent)
+  ? `https://maps.apple.com/?${new URLSearchParams({ q: name, ll: `${lat},${lon}` })}`
+  : `https://www.google.com/maps/search/?${new URLSearchParams({ api: 1, query: `${lat},${lon}` })}`);
+
+// Adds a place as a stop for as long as a break, which takes that break's place.
+function stopHere({ time, ...place }) {
+  const leg = route.legEnds.findIndex((end) => end > time);
+  stops.splice((leg < 0 ? route.legEnds.length - 1 : leg) + 1, 0, { ...place, rest: breakLength() / 60 });
+  drawStops();
+  check();
 }
 
 // ---- Map ----
@@ -2063,7 +2241,7 @@ const RESTS = [0, 15, 30, 60, 90, 120, 240, 480, 720];
 function drawStops() {
   $('stops').innerHTML = stops.map(({ name, rest }, i) => {
     const middle = i > 0 && i < stops.length - 1;
-    const options = RESTS.map((minutes) => `<option value="${minutes}"${minutes === rest ? ' selected' : ''}>${minutes ? duration(minutes * 60) : 'No break'}</option>`);
+    const options = [...new Set([...RESTS, rest])].sort((a, b) => a - b).map((minutes) => `<option value="${minutes}"${minutes === rest ? ' selected' : ''}>${minutes ? duration(minutes * 60) : 'No break'}</option>`);
     return `<div class="stop" data-index="${i}">
       <label for="stop-${i}">${middle ? 'Via' : i ? 'To' : 'From'}</label>
       <input id="stop-${i}" value="${escapeHtml(name)}" placeholder="Town or city" autocomplete="off" autocapitalize="words" spellcheck="false"
@@ -2265,6 +2443,9 @@ $('better').addEventListener('click', ({ currentTarget }) => {
 });
 
 $('itinerary').addEventListener('click', ({ target }) => {
+  if (target.closest('[data-find-spots]')) findSpots();
+  const { stopHere: place } = target.closest('[data-stop-here]')?.dataset ?? {};
+  if (place) stopHere(JSON.parse(place));
   const item = target.closest('li[data-index]');
   if (!item) return;
   highlight(item);

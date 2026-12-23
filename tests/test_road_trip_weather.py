@@ -871,6 +871,121 @@ def test_the_map_draws_a_trip_past_the_forecast(page: Page, site_url, requests, 
     assert errors == []
 
 
+# ---- Places to stop
+
+HALFWAY = (44.60765, -76.4932)  # where the only break falls, at 10:30 AM on a Sunday
+FIND = "#itinerary [data-find-spots]"
+SPOTS = "#itinerary .spots li"
+GAS, COFFEE, FOOD = 1, 2, 4
+
+
+def beside(north: float, east: float = 0) -> list[float]:
+    """Latitude and longitude about so many kilometres from halfway."""
+    return [round(HALFWAY[0] + north / 111, 5), round(HALFWAY[1] + east / 79, 5)]
+
+
+def with_places(page: Page, site_url: str, places: list, minutes: list[float] | int) -> list[str]:
+    """Serves places to stop, and how far out of the way each is, in the order listed.
+
+    The page lists the ones it asks about itself, so they're told apart by where they are.
+    """
+    asked = []
+    page.route(f"{site_url}/stops/index.json", lambda route: route.fulfill(json={"date": "2026-12-20", "tiles": ["44_-77"]}))
+    page.route(f"{site_url}/stops/44_-77.json", lambda route: route.fulfill(json=places))
+    stations = [place for place in places if place[0] & GAS]
+
+    def table(route):
+        asked.append(route.request.url)
+        if isinstance(minutes, int):
+            return route.fulfill(status=minutes, json={}, headers=CORS)
+        points = [[float(n) for n in point.split(",")] for point in urlsplit(route.request.url).path.split("/")[-1].split(";")]
+        # The stretch it looks along takes 39 minutes on the fake route; add the detour.
+        durations = [[0.0] * len(points) for _ in points]
+        for i, (lon, lat) in enumerate(points[2:], 2):
+            nearest = min(range(len(stations)), key=lambda k: abs(stations[k][2] - lat) + abs(stations[k][3] - lon))
+            durations[0][i] = durations[i][1] = 1170 + minutes[nearest] * 30
+        return route.fulfill(json={"code": "Ok", "durations": durations}, headers=CORS)
+
+    page.route("**/table/v1/driving/**", table)
+    return asked
+
+
+def test_finds_places_to_stop_near_a_break(page: Page, site_url, requests):
+    asked = with_places(page, site_url, [
+        [GAS, "Esso", *beside(0.5)], [COFFEE | FOOD, "Tim Hortons", *beside(0.7)], [FOOD, "Subway", *beside(0.6)],
+        [GAS, "Shell", *beside(-2)],  # nothing beside it
+        [GAS, "Petro-Canada", *beside(0, 15)], [COFFEE, "Balzac's", *beside(0.1, 15)],  # across the river
+        [FOOD, "Chez Henri", *beside(1.5)],  # a walk too far from any gas
+        [GAS, "Ultramar", *beside(-60)],  # nowhere near the route
+    ], [6, 1, 40, 0])
+    page.goto(site_url + trip(TORONTO, MONTREAL, breaks="90,30"))
+    expect(page.locator(FIND)).to_have_count(1)
+    assert asked == []  # nothing's looked up until asked
+    page.click(FIND)
+
+    expect(page.locator(SPOTS)).to_have_count(2)
+    first, second = page.locator(SPOTS).nth(0), page.locator(SPOTS).nth(1)
+    expect(first).to_contain_text(re.compile(r"\w+, 10:\d\d AM, 6 min out of your way\s+Esso, Tim Hortons, Subway"))
+    expect(second).to_contain_text(re.compile(r"on your way\s+Shell"))
+    expect(page.locator("#itinerary")).not_to_contain_text("Petro-Canada")
+    expect(first.get_by_role("link", name="Open in Maps")).to_have_attribute("href", re.compile(r"^https://www\.google\.com/maps/search/\?api=1&query=44\.6"))
+    assert len(asked) == 1
+    page.set_viewport_size({"width": 375, "height": 740})
+    assert page.evaluate("document.documentElement.scrollWidth") <= 375
+
+
+def test_leaves_out_places_that_would_be_shut(page: Page, site_url, requests):
+    with_places(page, site_url, [
+        [GAS, "Esso", *beside(0.5), "24/7"],
+        [FOOD, "Open Sunday", *beside(0.55), "Mo-Sa 07:00-22:00; Su 09:00-17:00; PH off"],
+        [FOOD, "Weekdays only", *beside(0.56), "Mo-Fr 07:00-22:00"],
+        [FOOD, "Evenings", *beside(0.57), "17:00-02:00"],
+        [FOOD, "Hard to say", *beside(0.58), "Jun-Aug: 09:00-17:00"],
+        [GAS, "Shut Sundays", *beside(-1.5), "Mo-Sa 06:00-23:00; Su off"],
+    ], [3, 0])
+    page.goto(site_url + trip(TORONTO, MONTREAL, breaks="90,30"))
+    page.click(FIND)
+    expect(page.locator(SPOTS)).to_have_count(1)
+    expect(page.locator(SPOTS)).to_contain_text("Esso, Open Sunday, Hard to say")
+
+    page.locator('#grid .col[aria-label^="Leave Sun, Dec 20, 11 PM"]').click()  # there after midnight
+    expect(page.locator(SPOTS)).to_contain_text("Esso, Evenings, Hard to say")
+
+
+def test_stopping_at_a_place_takes_the_breaks_place(page: Page, site_url, requests):
+    with_places(page, site_url, [[GAS, "Esso", *beside(0.5)], [COFFEE | FOOD, "Tim Hortons", *beside(0.6)]], [4])
+    page.goto(site_url + trip(TORONTO, MONTREAL, breaks="90,20"))
+    page.click(FIND)
+    page.get_by_role("button", name=re.compile("^Stop here: Esso, ")).click()
+    expect(page.locator("#stops .stop")).to_have_count(3)
+    expect(page.locator("#stop-1")).to_have_value(re.compile("^Esso, "))
+    expect(page.locator("#stops select")).to_have_value("20")  # as long as a break
+    expect(page.locator("#itinerary li.pause", has_text="Stop for 20 min")).to_have_count(1)
+    assert "Esso" in page.url
+
+
+def test_places_without_the_router_go_by_distance(page: Page, site_url, requests):
+    with_places(page, site_url, [[GAS, "Esso", *beside(2)]], 500)
+    page.goto(site_url + trip(TORONTO, MONTREAL, breaks="90,30"))
+    page.click(FIND)
+    expect(page.locator(SPOTS)).to_contain_text(re.compile(r"[12] km off your route\s+Esso"))
+
+
+def test_says_when_there_is_nowhere_to_stop_or_no_telling(page: Page, site_url, requests):
+    page.route(f"{site_url}/stops/**", lambda route: route.fulfill(status=404))
+    page.goto(site_url + trip(TORONTO, MONTREAL, breaks="90,30"))
+    page.click(FIND)
+    expect(page.locator("#itinerary .spots")).to_contain_text("Couldn't look for places to stop.")
+
+    page.unroute(f"{site_url}/stops/**")
+    with_places(page, site_url, [[GAS, "Ultramar", *beside(-60)]], [0])
+    page.click(FIND)  # Try again
+    expect(page.locator("#itinerary .spots")).to_contain_text("No gas found within 20 minutes of this break.")
+
+    page.select_option("#break-every", "120")  # another break to look around
+    expect(page.locator(FIND)).to_have_text("Find places to stop")
+
+
 NEXT_LEG = "#saving [data-next-leg]"
 
 
