@@ -986,7 +986,7 @@ def test_shows_the_nearest_gas_either_side_when_there_is_none_near_the_break(pag
 
 def test_leaves_out_gas_that_is_not_for_cars(page: Page, site_url, requests):
     with_places(page, site_url, [
-        [GAS, "Co-op Cardlock", *beside(0.1)], [GAS, "Petro-Pass", *beside(1.8)], [GAS, "Snug Harbour Marina", *beside(-1.8)],
+        [GAS, "Co-op Cardlock", *beside(0.1)], [GAS, "Petro Pass", *beside(1.8)], [GAS, "Snug Harbour Marina", *beside(-1.8)],
         [GAS, "Marine Drive Esso", *beside(0.2)],
     ], [0, 0, 0, 0])
     page.goto(site_url + trip(TORONTO, MONTREAL, breaks="90,30"))
@@ -1160,6 +1160,94 @@ def test_shows_what_is_left_from_where_you_are(page: Page, site_url, requests, a
     assert len({parse_qs(urlsplit(url).query)["latitude"][0] for url in asked}) == 1
     lat = f"{place[0]:.2f}"
     assert [url for url in [*urls, page.url] if lat in url and url not in asked] == []
+
+
+def road_places(page: Page, site_url: str, *places: tuple) -> list[str]:
+    """Serves places by minutes along the fake road from Toronto to Montréal, and lists what's asked for."""
+    lines = {}
+    for kinds, name, minutes, *more in places:
+        lat, lon = between(TORONTO, MONTREAL, minutes / 180)
+        north, hours = (*more, 0, "")[:2] if more else (0, "")
+        row = [kinds, name, round(lat + north / 111, 5), round(lon, 5), *([hours] if hours else [])]
+        lines.setdefault(f"{int(lat // 1)}_{int(lon // 1)}", []).append(row)
+    asked = []
+
+    def serve(route):
+        name = route.request.url.split("/")[-1].removesuffix(".json")
+        asked.append(name)
+        route.fulfill(json={"date": "2026-12-20", "tiles": [*lines]} if name == "index" else lines[name])
+
+    page.route(f"{site_url}/stops/*.json", serve)
+    return asked
+
+
+NEXT_STOPS = "#ahead li"
+ALL = GAS | COFFEE | FOOD
+
+
+def test_finds_the_next_stops_ahead_without_saying_where_you_are(page: Page, site_url, requests):
+    asked = road_places(
+        page, site_url,
+        (GAS, "Behind", 57), (COFFEE | FOOD, "Tim Hortons", 57), (GAS, "Gas only", 70),
+        (GAS, "Esso", 80), (COFFEE | FOOD, "McDonald's", 80.1), (GAS, "Shell", 90), (COFFEE, "Balzac's", 90), (FOOD, "Subway", 90.1),
+        (GAS, "Shut", 95, 0, "06:00-07:00"), (COFFEE | FOOD, "A&W", 95),
+        (GAS, "Irving", 100, 0.8), (COFFEE | FOOD, "Tim Hortons", 100, 0.9), (GAS, "Too far", 110), (COFFEE | FOOD, "Tim Hortons", 110),
+        (GAS, "Off the road", 85, 4), (GAS, "The end", 170),
+    )
+    set_out(page, site_url + trip(TORONTO, MONTREAL))
+    assert asked == []  # nothing's looked up until asked
+    be_at(page, between(TORONTO, MONTREAL, 60 / 180), "2026-12-20T15:00:00Z")
+    urls = []
+    page.on("request", lambda request: urls.append(request.url))
+    page.click("#next-stop")
+
+    expect(page.locator(NEXT_STOPS)).to_have_count(3)
+    expect(page.locator(NEXT_STOPS).nth(0)).to_contain_text(re.compile(r", 20 min ahead, 10:20 AM\s"))
+    expect(page.locator(NEXT_STOPS).nth(0)).to_contain_text(re.compile("Esso.*McDonald's", re.S))
+    expect(page.locator(NEXT_STOPS).nth(1)).to_contain_text(re.compile("Shell.*Balzac's, Subway", re.S))
+    expect(page.locator(NEXT_STOPS).nth(2)).to_contain_text(re.compile("40 min ahead, 10:40 AM, about 1 km off the road", re.S))
+    link = page.locator(NEXT_STOPS).nth(0).get_by_role("link", name=re.compile("^Directions to Esso"))
+    expect(link).to_have_attribute("href", re.compile(r"^https://www\.google\.com/maps/dir/\?api=1&destination=44\.\d+%2C-76\.\d+&travelmode=driving$"))
+    page.set_viewport_size({"width": 375, "height": 740})
+    assert page.evaluate("document.documentElement.scrollWidth") <= 375
+
+    # Every file along the road is fetched, those behind included, and no router is asked.
+    assert "43_-80" not in asked and {"44_-78", "44_-77", "45_-74"} <= set(asked) and len(asked) == len(set(asked))
+    assert not [url for url in urls if "/table/" in url]
+
+    # Further on, the ones behind go and the next ones come.
+    update_at(page, between(TORONTO, MONTREAL, 92 / 180), "2026-12-20T15:32:00Z")
+    expect(page.locator(NEXT_STOPS).nth(0)).to_contain_text("Irving")
+    expect(page.locator(NEXT_STOPS).nth(1)).to_contain_text("Too far")
+    expect(page.locator(NEXT_STOPS).nth(2)).to_contain_text(re.compile("1 h 18 min ahead.*No coffee or food listed", re.S))
+
+    page.click("#end")
+    expect(page.locator("#ahead")).to_be_hidden()
+
+
+def test_the_next_stop_on_a_quiet_road(page: Page, site_url, requests):
+    road_places(page, site_url, (GAS, "Behind", 50), (GAS, "Only one", 170))
+    set_out(page, site_url + trip(TORONTO, MONTREAL))
+    be_at(page, between(TORONTO, MONTREAL, 60 / 180), "2026-12-20T15:00:00Z")
+    page.click("#next-stop")
+    expect(page.locator(NEXT_STOPS)).to_have_count(1)
+    expect(page.locator(NEXT_STOPS)).to_contain_text(re.compile("Only one.*1 h 50 min ahead|1 h 50 min ahead.*Only one", re.S))
+
+    update_at(page, (46.4, -75.0), "2026-12-20T15:10:00Z")
+    expect(page.locator("#ahead")).to_have_text("You're off this route, so there's no telling what's ahead.")
+    update_at(page, between(TORONTO, MONTREAL, 175 / 180), "2026-12-20T16:50:00Z")
+    expect(page.locator("#ahead")).to_have_text("No gas found by the road in the next 4 hours of driving.")
+
+
+def test_the_next_stop_needs_a_signal_the_first_time(page: Page, site_url, requests):
+    page.route(f"{site_url}/stops/**", lambda route: route.abort())
+    set_out(page, site_url + trip(TORONTO, MONTREAL))
+    page.click("#next-stop")
+    expect(page.locator("#ahead")).to_have_text("Couldn't look for places to stop. Try again when there's a signal.")
+    page.unroute(f"{site_url}/stops/**")
+    road_places(page, site_url, (GAS, "Esso", 20))
+    page.click("#next-stop")
+    expect(page.locator(NEXT_STOPS)).to_have_count(1)
 
 
 def test_a_bare_address_goes_back_to_the_trip_under_way(page: Page, site_url, requests):

@@ -203,6 +203,9 @@
   .pause .road { margin-block: 3px; background: radial-gradient(circle, var(--muted) 0 1.6px, transparent 2.1px) center top / 6px 8px repeat-y; }
   .pause:has(.spots) .road { grid-area: 1 / 2 / 3 / 3; }
   .spots { grid-column: 3 / -1; padding-bottom: 14px; line-height: 1.3; }
+  #ahead { margin-top: 14px; }
+  #ahead:empty { display: none; }
+  #ahead a.plain { display: grid; place-items: center; height: 46px; padding: 0 16px; text-decoration: none; }
   .spots .plain { height: 40px; font-size: 0.95rem; }
   .spots p.note { margin: 0 0 8px; }
   .spots ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
@@ -367,10 +370,12 @@
         <div id="driving" hidden>
           <p id="progress" class="note"></p>
           <div class="buttons">
+            <button type="button" class="plain" id="next-stop">Find next stop</button>
             <button type="button" class="plain" id="refresh">Update</button>
             <button type="button" class="plain" id="end">End trip</button>
             <button type="button" class="plain" data-next-leg>Plan the next leg</button>
           </div>
+          <div id="ahead" class="spots" aria-live="polite"></div>
         </div>
         <div class="buttons" id="saving">
           <button type="button" class="plain" id="leave">I've left</button>
@@ -449,6 +454,7 @@
         <h3>Places to stop</h3>
         <p>Find places to stop, on a break in Along the way, looks for gas with coffee and food beside it, within 20 minutes of each break. If there's no gas that close, it shows the nearest before and after. Stop here adds one to the trip in place of the break.</p>
         <p>They come from OpenStreetMap, for Canada and the US, and are up to a month old. Ones it says are closed when you'd get there are left out, but it often doesn't know the hours, so check before counting on one.</p>
+        <p>Once you've left, Find next stop shows the next three up ahead with gas, coffee and food, or just gas if there aren't three within an hour. Your device works that out itself, so they're as near the road as the map shows, not counting the turns to get there.</p>
       </section>
       <section>
         <h3>Road reports</h3>
@@ -1324,6 +1330,8 @@ function drawDriving({ points, worst, position }, temperatures) {
   if (problem) notes.push(problem);
   if (forecast) notes.push(outdated ? stillFrom() : `Forecast from ${ago(forecast.fetched)}.`);
   $('progress').textContent = notes.join(' ');
+  $('next-stop').hidden = position.arrived;
+  drawAhead();
 }
 
 function drawReportsNote({ points, worst }) {
@@ -1483,7 +1491,7 @@ const AT_MOST = 3600; // where there's nothing nearer, the last gas before and t
 const DETOUR = 600; // seconds
 const ASIDE = 2500; // metres from the route
 const TOGETHER = 500; // metres from the gas
-const NOT_FOR_CARS = /card ?lock|petro-?pass|commercial|propane|diesel|\bbulk\b|\bmarin(a|e)\b(?! (dr|way))/i;
+const NOT_FOR_CARS = /card ?lock|petro[- ]?pass|commercial|propane|diesel|\bbulk\b|\bmarin(a|e)\b(?! (dr|way))/i;
 let spots = null; // { route, breaks, loading, failed, near: spots by break }
 
 const breaksKey = () => timedBreaks().map(Math.round).join();
@@ -1499,24 +1507,23 @@ function placeFile(name) {
   return placeFiles.get(name);
 }
 
-// The gas stations along the road for so long either side of a break, each with
-// what's beside it, and the ends of that stretch of the road.
-async function gasAround(along, seconds) {
+// The files a line passes through, or comes close to.
+async function filesAlong(line) {
+  const { tiles } = await placeFile('index');
+  const near = new Set(line.flatMap(([lon, lat]) => [-0.04, 0.04].flatMap((up) => [-0.04, 0.04].map((over) => `${Math.floor(lat + up)}_${Math.floor(lon + over)}`))));
+  return tiles.filter((name) => near.has(name));
+}
+
+// The gas stations along the road between two times, each with what's beside
+// it, and the ends of that stretch of the road.
+async function gasBetween(start, end) {
   const { line, times } = route;
-  const reach = seconds / pace();
-  const first = Math.max(0, times.findIndex((time) => time >= along - reach));
-  const past = times.findIndex((time) => time > along + reach);
+  const first = Math.max(0, times.findIndex((time) => time >= start));
+  const past = times.findIndex((time) => time > end);
   const last = past < 0 ? times.length - 1 : past;
   const stretch = { line: line.slice(first, last + 1), times: times.slice(first, last + 1) };
   stretch.edges = edgeIndex(stretch.line);
-  const [lons, lats] = [0, 1].map((axis) => stretch.line.map((point) => point[axis]));
-  const range = (values) => {
-    const [from, to] = [Math.floor(Math.min(...values) - 0.04), Math.floor(Math.max(...values) + 0.04)];
-    return Array.from({ length: to - from + 1 }, (_, i) => from + i);
-  };
-  const { tiles } = await placeFile('index');
-  const names = range(lats).flatMap((lat) => range(lons).map((lon) => `${lat}_${lon}`)).filter((name) => tiles.includes(name));
-  const rows = (await Promise.all(names.map(placeFile))).flat();
+  const rows = (await Promise.all((await filesAlong(stretch.line)).map(placeFile))).flat();
   const places = rows.flatMap(([kinds, name, lat, lon, hours = '']) => {
     if (kinds & GAS && NOT_FOR_CARS.test(name)) return [];
     const { metres, time } = nearRoute([lon, lat], stretch);
@@ -1525,9 +1532,9 @@ async function gasAround(along, seconds) {
   const gas = places.filter(({ kinds }) => kinds & GAS).map((station) => {
     const beside = places.filter((place) => metresBetween(place, station) <= TOGETHER)
       .sort((a, b) => metresBetween(a, station) - metresBetween(b, station));
-    return { ...station, beside, away: Math.abs(station.time - along), far: Math.abs(station.time - along) > EITHER_WAY / pace() };
+    return { ...station, beside };
   });
-  return { along, from: { time: stretch.times[0], at: stretch.line[0] }, to: { time: stretch.times.at(-1), at: stretch.line.at(-1) }, gas };
+  return { from: { time: stretch.times[0], at: stretch.line[0] }, to: { time: stretch.times.at(-1), at: stretch.line.at(-1) }, gas };
 }
 
 // The first so many, leaving out any that are all but the same place as one before.
@@ -1542,14 +1549,22 @@ function apart(stations, count) {
 // The stations worth asking the router about for a break: eight at most, so
 // that ten breaks fit in one request.
 async function spotsBeside(along) {
-  const near = await gasAround(along, EITHER_WAY);
+  const around = async (seconds) => {
+    const found = await gasBetween(along - seconds / pace(), along + seconds / pace());
+    const gas = found.gas.map((station) => {
+      const away = Math.abs(station.time - along);
+      return { ...station, away, far: away > EITHER_WAY / pace() };
+    });
+    return { ...found, along, gas };
+  };
+  const near = await around(EITHER_WAY);
   const cost = ({ metres, away, beside }) => {
     const has = beside.reduce((all, { kinds }) => all | kinds, 0);
     return metres / 1000 + (away / EITHER_WAY) * 2 + (has & COFFEE ? 0 : 3) + (has & FOOD ? 0 : 3);
   };
   const close = apart(near.gas.sort((a, b) => cost(a) - cost(b)), 8);
   if (close.length > 2) return { ...near, spots: close };
-  const wide = await gasAround(along, AT_MOST);
+  const wide = await around(AT_MOST);
   const far = wide.gas.filter((station) => station.far).sort((a, b) => a.away - b.away);
   const sides = [far.filter(({ time }) => time < along), far.filter(({ time }) => time > along)];
   return { ...wide, spots: [...close, ...sides.flatMap((side) => apart(side, 3))] };
@@ -1630,6 +1645,17 @@ function bestSpots({ from, along }, zone) {
   return [found.find(({ spot }) => spot.time < along), found.find(({ spot }) => spot.time > along)].filter(Boolean);
 }
 
+// What to call a gas station: its town, if it's in one, and then what's there.
+function nameSpot(spot, open) {
+  const pick = (kind) => open.filter(({ kinds }) => kinds & kind);
+  const names = [...new Set([pick(GAS)[0], pick(COFFEE)[0], ...pick(FOOD)].filter(Boolean).map(({ name }) => name || 'Gas station'))].slice(0, 4);
+  const place = nearestPlace(spot.lat, spot.lon, 1);
+  const km = place ? kmBetween(place, spot) : Infinity;
+  if (km <= 15) return { title: place.name, listed: names.join(', '), full: `${names[0]}, ${place.name}` };
+  const title = km <= 30 ? `${names[0]} near ${place.name}` : names[0];
+  return { title, listed: names.slice(1).join(', '), full: title };
+}
+
 function spotsNear(pause, zone) {
   const box = (html) => `<div class="spots">${html}</div>`;
   const button = (text) => `<button type="button" class="plain" data-find-spots>${text}</button>`;
@@ -1640,16 +1666,10 @@ function spotsNear(pause, zone) {
   if (!best.length) return box('<span class="note">No gas found within an hour of this break.</span>');
   const far = best[0].spot.far ? '<p class="note">No gas by the road within 20 minutes of this break. The nearest:</p>' : '';
   return box(`${far}<ul>${best.map(({ spot, at, open }) => {
-    const pick = (kind) => open.filter(({ kinds }) => kinds & kind);
-    const names = [...new Set([pick(GAS)[0], pick(COFFEE)[0], ...pick(FOOD)].filter(Boolean).map(({ name }) => name || 'Gas station'))].slice(0, 4);
-    const place = nearestPlace(spot.lat, spot.lon, 1);
-    const km = place ? kmBetween(place, spot) : Infinity;
-    const town = km <= 15 ? place.name : null;
-    const title = town ?? (km <= 30 ? `${names[0]} near ${place.name}` : names[0]);
-    const listed = (town ? names : names.slice(1)).join(', ');
+    const { title, listed, full } = nameSpot(spot, open);
     const minutes = Math.round((spot.detour * pace()) / 60);
     const off = spot.detour === undefined ? `${distance(Math.max(1, spot.metres / 1000))} off your route` : minutes < 2 ? 'on your way' : `${minutes} min out of your way`;
-    const stop = { name: town ? `${names[0]}, ${town}` : title, lat: spot.lat, lon: spot.lon, zone, time: spot.time };
+    const stop = { name: full, lat: spot.lat, lon: spot.lon, zone, time: spot.time };
     return `<li><b>${escapeHtml(title)}</b>, ${escapeHtml(shortClock(at, zone))}, ${escapeHtml(off)}${listed ? `
       <span>${escapeHtml(listed)}</span>` : ''}
       <div class="buttons"><button type="button" class="plain" data-stop-here="${escapeHtml(JSON.stringify(stop))}"${stops.length >= 10 ? ' disabled' : ''} aria-label="Stop here: ${escapeHtml(stop.name)}">Stop here</button><a href="${escapeHtml(mapsLink(stop))}" target="_blank" rel="noopener">Open in Maps</a></div></li>`;
@@ -1660,12 +1680,95 @@ const mapsLink = ({ name, lat, lon }) => (/iPhone|iPad|Macintosh/.test(navigator
   ? `https://maps.apple.com/?${new URLSearchParams({ q: name, ll: `${lat},${lon}` })}`
   : `https://www.google.com/maps/search/?${new URLSearchParams({ api: 1, query: `${lat},${lon}` })}`);
 
+const directionsLink = ({ lat, lon }) => (/iPhone|iPad|Macintosh/.test(navigator.userAgent)
+  ? `https://maps.apple.com/?${new URLSearchParams({ daddr: `${lat},${lon}`, dirflg: 'd' })}`
+  : `https://www.google.com/maps/dir/?${new URLSearchParams({ api: 1, destination: `${lat},${lon}`, travelmode: 'driving' })}`);
+
 // Adds a place as a stop for as long as a break, which takes that break's place.
 function stopHere({ time, ...place }) {
   const leg = route.legEnds.findIndex((end) => end > time);
   stops.splice((leg < 0 ? route.legEnds.length - 1 : leg) + 1, 0, { ...place, rest: breakLength() / 60 });
   drawStops();
   check();
+}
+
+// ---- The next stop, on the road ----
+// Works out what's ahead on the device, and fetches the places for the whole
+// route, not just from here on, so nothing says where the device is.
+
+const BY_THE_ROAD = 1500; // metres
+let ahead = null; // { route, from, loading, failed, gas }
+
+async function findNextStop() {
+  const current = { route, loading: true, failed: false, gas: [] };
+  ahead = current;
+  drawAhead();
+  if (!drive.fix || now() - drive.fix.at > 60) await refresh();
+  if (ahead !== current || !drive || route !== current.route) return;
+  await lookAhead(current);
+}
+
+async function lookAhead(current) {
+  current.from = whereNow().points[0].time;
+  try {
+    for (const name of await filesAlong(route.line)) placeFile(name).catch(() => {});
+    for (const hours of [1, 4]) {
+      // From a little way back, to tell what's just been passed.
+      const { gas } = await gasBetween(current.from - 300, current.from + (hours * 3600) / pace());
+      if (ahead !== current || !drive || route !== current.route) return;
+      current.gas = gas;
+      if (nextStops(current.from, zoneNow()).length > 2) break;
+    }
+    current.failed = false;
+  } catch {
+    current.failed = true;
+  }
+  current.loading = false;
+  if (ahead === current) drawAhead();
+}
+
+function zoneNow() {
+  const [{ index, leg }] = whereNow().points;
+  return forecast?.route === route ? forecast.places[index].zone : (stops[leg] ?? stops.at(-1)).zone;
+}
+
+// The next three with gas, coffee and food within an hour, made up to three
+// with the next that at least have gas, in the order the drive gets to them.
+function nextStops(from, zone) {
+  const found = ahead.gas.filter(({ metres, time }) => metres <= BY_THE_ROAD && time > from + 120).map((spot) => {
+    const seconds = (spot.time - from) * pace();
+    const open = spot.beside.filter(({ hours }) => openAt(hours, now() + seconds, zone) !== false);
+    return { ...spot, spot, seconds, open, has: open.reduce((all, { kinds }) => all | kinds, 0) };
+  }).filter(({ has }) => has & GAS).sort((a, b) => a.time - b.time);
+  const full = found.filter(({ has, seconds }) => has === (GAS | COFFEE | FOOD) && seconds <= 3600);
+  return apart([...apart(full, 3), ...found], 3).sort((a, b) => a.time - b.time);
+}
+
+function drawAhead() {
+  const box = $('ahead');
+  let html = '';
+  if (drive && ahead?.route === route) {
+    const { points, arrived, off } = whereNow();
+    if (!ahead.loading && !arrived && points[0].time - ahead.from > 900) lookAhead(ahead); // it's got further
+    const zone = zoneNow();
+    const next = ahead.loading || ahead.failed || arrived || off ? [] : nextStops(points[0].time, zone);
+    const note = (text) => `<p class="note">${text}</p>`;
+    if (ahead.loading) html = note('Looking up ahead…');
+    else if (ahead.failed) html = note("Couldn't look for places to stop. Try again when there's a signal.");
+    else if (off) html = note("You're off this route, so there's no telling what's ahead.");
+    else if (!arrived && !next.length) html = note('No gas found by the road in the next 4 hours of driving.');
+    else if (next.length) {
+      html = `<ul>${next.map(({ spot, seconds, open, has, metres }) => {
+        const { title, listed, full } = nameSpot(spot, open);
+        const missing = [has & COFFEE ? '' : 'coffee', has & FOOD ? '' : 'food'].filter(Boolean).join(' or ');
+        const side = metres >= 500 ? `, about ${distance(Math.max(1, metres / 1000))} off the road` : '';
+        return `<li><b>${escapeHtml(title)}</b>, ${duration(seconds)} ahead, ${escapeHtml(shortClock(now() + seconds, zone))}${side}
+          <span>${escapeHtml([listed, missing && `No ${missing} listed`].filter(Boolean).join('. '))}</span>
+          <div class="buttons"><a class="plain" href="${escapeHtml(directionsLink(spot))}" target="_blank" rel="noopener" aria-label="Directions to ${escapeHtml(full)}">Directions</a></div></li>`;
+      }).join('')}</ul>`;
+    }
+  }
+  if (box.dataset.shown !== html) box.innerHTML = box.dataset.shown = html;
 }
 
 // ---- Map ----
@@ -2043,6 +2146,7 @@ async function leave() {
 
 function endDrive() {
   drive = null;
+  ahead = null;
   outdated = false;
   forgetDrive();
   setDepart(upcoming(openTrip()?.depart ?? depart));
@@ -2247,6 +2351,7 @@ $('trips').addEventListener('click', ({ target }) => {
 });
 $('leave').addEventListener('click', leave);
 $('refresh').addEventListener('click', refresh);
+$('next-stop').addEventListener('click', findNextStop);
 $('end').addEventListener('click', () => {
   endDrive();
   update();
