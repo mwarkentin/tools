@@ -43,6 +43,10 @@ jobs:
           node-version: 22
       - name: Build site
         run: uv run --locked --no-dev ./build.sh
+      - name: Add places to stop
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/fetch_stops.sh _site
       # The commit goes in the version's message, so `wrangler deployments
       # list` and the dashboard say which build is live, and which to roll
       # back to.

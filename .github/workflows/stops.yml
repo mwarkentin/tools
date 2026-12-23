@@ -1,0 +1,87 @@
+name: Places to stop
+
+# Once a month, picks the gas stations, and the coffee and food beside them,
+# out of OpenStreetMap's data for Road trip weather (scripts/build_stops.py),
+# and keeps the result as stops.tar.gz on the stops-data release. The deploy
+# and preview workflows put it on the site at /stops
+# (scripts/fetch_stops.sh). See Places to stop in site/README.md.
+#
+# A pull request that changes the script builds the data too, but only keeps
+# it as the run's artifact.
+
+on:
+  schedule:
+    - cron: '23 7 5 * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [scripts/build_stops.py, .github/workflows/stops.yml]
+  pull_request:
+    paths: [scripts/build_stops.py, .github/workflows/stops.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stops-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      # Geofabrik's extracts, under north-america/, separated by spaces.
+      EXTRACTS: canada
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.2.0
+      - name: Download OpenStreetMap's data
+        run: |
+          mkdir -p extracts && cd extracts
+          for name in $EXTRACTS; do
+            file="$(basename "$name")-latest.osm.pbf"
+            url="https://download.geofabrik.de/north-america/$name-latest.osm.pbf"
+            curl -fsSL --retry 3 --retry-all-errors -o "$file" "$url"
+            curl -fsSL --retry 3 --retry-all-errors "$url.md5" | awk -v file="$file" '{print $1 "  " file}' | md5sum -c
+          done
+          ls -l
+      - name: Pick out the places
+        run: |
+          set -o pipefail
+          uv run --locked --no-dev --group stops scripts/build_stops.py stops extracts/*.osm.pbf | tee -a "$GITHUB_STEP_SUMMARY"
+      # Canada alone has over 10,000 gas stations, so far fewer means something
+      # went wrong, and last month's data is better.
+      - name: Check there's enough of it
+        run: |
+          gas="$(cat stops/*_*.json | jq -s '[.[][] | select(.[0] % 2 == 1)] | length')"
+          echo "$gas gas stations"
+          [ "$gas" -ge 5000 ]
+      - run: tar -czf stops.tar.gz stops && ls -l stops.tar.gz
+      - uses: actions/upload-artifact@v7
+        with:
+          name: stops
+          path: stops.tar.gz
+          retention-days: 7
+
+  publish:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # the release that holds the data
+      actions: write # starting the deploy
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: stops
+      - name: Keep it on the stops-data release
+        run: |
+          gh release view stops-data > /dev/null 2>&1 || gh release create stops-data --prerelease --title "Places to stop" \
+            --notes "Gas stations, and the coffee and food beside them, for Road trip weather. Replaced once a month by the Places to stop workflow. © OpenStreetMap contributors, available under the Open Database License (https://www.openstreetmap.org/copyright)."
+          gh release upload stops-data stops.tar.gz --clobber
+      - name: Deploy the site with it
+        run: gh workflow run deploy.yml --ref main

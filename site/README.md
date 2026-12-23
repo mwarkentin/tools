@@ -61,6 +61,26 @@ seconds. If the worker itself ever misbehaves, deploy one that does nothing
 but `registration.unregister()` at the same address; deleting the file leaves
 it running where it's installed.
 
+## Places to stop
+
+Road trip weather suggests places with gas, coffee and food near each break,
+from OpenStreetMap's data. The site serves its own copy, at `/stops`: one
+small JSON file for each degree of latitude and longitude, and `index.json`,
+which lists them and says what day the data is from.
+
+- **Building it:** the **Places to stop** workflow
+  (`.github/workflows/stops.yml`) runs on the 5th of each month, and when it
+  or `scripts/build_stops.py` changes. It downloads
+  [Geofabrik's](https://download.geofabrik.de/north-america.html) extracts,
+  keeps the gas stations and the coffee and food within 500 m of one, and
+  puts the result on the `stops-data` release as `stops.tar.gz`. Then it
+  starts a deploy. To cover somewhere else, add its extract to `EXTRACTS`.
+- **Serving it:** the deploy and preview workflows download that file into
+  the built site (`scripts/fetch_stops.sh`), so the data is never committed.
+  A local build has none.
+- **Licence:** © OpenStreetMap contributors, under the
+  [ODbL](https://www.openstreetmap.org/copyright). The page has to say so.
+
 ## Previews
 
 Every pull request gets its own copy of the site at

@@ -46,6 +46,10 @@ jobs:
           node-version: 22
       - name: Build site
         run: uv run --locked --no-dev ./build.sh
+      - name: Add places to stop
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/fetch_stops.sh _site
       # README.md links tools by their live addresses, where a new one isn't
       # yet, so make those links stay on the preview.
       - name: Keep links on the preview
