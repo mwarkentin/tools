@@ -987,8 +987,9 @@ def test_shows_the_nearest_gas_either_side_when_there_is_none_near_the_break(pag
 def test_leaves_out_gas_that_is_not_for_cars(page: Page, site_url, requests):
     with_places(page, site_url, [
         [GAS, "Co-op Cardlock", *beside(0.1)], [GAS, "Petro Pass", *beside(1.8)], [GAS, "Snug Harbour Marina", *beside(-1.8)],
+        [GAS, "True Zero", *beside(-0.5)], [GAS, "Love's Truck Lanes", *beside(0.6)],
         [GAS, "Marine Drive Esso", *beside(0.2)],
-    ], [0, 0, 0, 0])
+    ], [0] * 6)
     page.goto(site_url + trip(TORONTO, MONTREAL, breaks="90,30"))
     page.click(FIND)
     expect(page.locator(SPOTS)).to_have_count(1)

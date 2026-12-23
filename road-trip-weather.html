@@ -1491,7 +1491,7 @@ const AT_MOST = 3600; // where there's nothing nearer, the last gas before and t
 const DETOUR = 600; // seconds
 const ASIDE = 2500; // metres from the route
 const TOGETHER = 500; // metres from the gas
-const NOT_FOR_CARS = /card ?lock|petro[- ]?pass|commercial|propane|diesel|\bbulk\b|\bmarin(a|e)\b(?! (dr|way))/i;
+const NOT_FOR_CARS = /card ?lock|petro[- ]?pass|pacific pride|\bcfn\b|commercial|truck (lanes|fuel|and rv)|propane|diesel|hydrogen|true zero|\bcng\b|natural gas|\bbulk\b|\bmarin(a|e)\b(?! (dr|way))/i;
 let spots = null; // { route, breaks, loading, failed, near: spots by break }
 
 const breaksKey = () => timedBreaks().map(Math.round).join();
