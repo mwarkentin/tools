@@ -326,12 +326,14 @@
           <div class="buttons">
             <button type="button" class="plain" id="refresh">Update</button>
             <button type="button" class="plain" id="end">End trip</button>
+            <button type="button" class="plain" data-next-leg>Plan the next leg</button>
           </div>
         </div>
         <div class="buttons" id="saving">
           <button type="button" class="plain" id="leave">I've left</button>
           <button type="button" class="plain" id="save">Save this trip</button>
           <button type="button" class="plain" id="save-new" hidden>Save as a new trip</button>
+          <button type="button" class="plain" data-next-leg>Plan the next leg</button>
         </div>
         <p id="save-note" class="note" role="status"></p>
         <div id="routes" hidden>
@@ -1827,6 +1829,48 @@ async function saveTrip(asNew) {
   countAction('trip-saved');
 }
 
+// Starts another trip where this one ends, leaving at the same time of day the
+// day after it gets there. This one is saved first, and a drive under way goes on.
+async function nextLeg() {
+  if (route?.key !== routeKey()) await check(); // stops changed since the last check
+  if (route?.key !== routeKey() || $('results').hidden) return;
+  let trip = openTrip();
+  let [left, arrive] = [depart, drawn.points.at(-1).at];
+  // Opening a trip whose time has passed moves it to the next hour. That's not
+  // a change to keep, nor when it was driven.
+  const untimed = (data) => data.replace(/&t=[^&]*/, '');
+  const moved = trip && trip.depart <= now() && depart < now() + HOUR && untimed(String(tripParams())) === untimed(trip.data);
+  if (drive) left = trip?.depart ?? depart;
+  else if (moved) [left, arrive] = [trip.depart, trip.arrive];
+  else if (!trip || isChanged(trip)) {
+    await saveTrip(false);
+    trip = openTrip();
+    if (!trip || isChanged(trip)) return; // it couldn't be, and the page says so
+  }
+  const saved = tripName();
+  const { name, lat, lon, zone } = stops.at(-1);
+  const nextDay = new Date(Date.parse(toLocal(arrive, zone).slice(0, 10)) + 86400000).toISOString().slice(0, 10);
+  const leaveAt = fromLocal(nextDay + toLocal(left, stops[0].zone).slice(10), zone);
+
+  latestCheck++; // drop a check under way
+  $('check').disabled = false;
+  $('check').textContent = 'Check the route';
+  drive = null; // still stored, so My trips goes back to it
+  outdated = false;
+  setOpen(null); // so that saving makes a new trip
+  removed = null;
+  [routes, route, forecast, reports, routeChoice] = [[], null, null, null, 0];
+  stops = [{ name, lat, lon, zone, rest: 0 }, { name: '', rest: 0 }];
+  $('results').hidden = true;
+  closeLists();
+  drawStops();
+  setDepart(upcoming(leaveAt));
+  drawTrips();
+  drawSaving();
+  setStatus(`${saved} is in My trips. Where to from ${name}?`);
+  $('stop-1').focus();
+}
+
 async function openSaved(id) {
   const trip = savedTrips().find((saved) => saved.id === id);
   const underWay = storedDrive();
@@ -1893,6 +1937,7 @@ function compareWithLastTime() {
 
 $('save').addEventListener('click', ({ currentTarget }) => { if (currentTarget.getAttribute('aria-disabled') !== 'true') saveTrip(false); });
 $('save-new').addEventListener('click', () => saveTrip(true));
+document.querySelectorAll('[data-next-leg]').forEach((button) => button.addEventListener('click', nextLeg));
 $('trips').addEventListener('click', ({ target }) => {
   const { open, forget, undo } = target.closest('button')?.dataset ?? {};
   if (open) openSaved(open);
