@@ -152,7 +152,7 @@ export function eventReport(item, time) {
   if ((start && start > time) || (end && end < time)) return null;
   const geometry = lines(item.EncodedPolyline) ?? point(item.Latitude, item.Longitude);
   // The first sentence, not stopping at "St. Adolphe" or "Hwy. 75".
-  const [first] = String(item.Description ?? '').trim().replace(/\s+/g, ' ').split(/(?<=\.)(?<!\b(?:St|Ste|Mt|Ft|Jct|Hwy|No)\.)\s/i);
+  const [first] = String(item.Description ?? '').trim().replace(/\s+/g, ' ').split(/(?<=\.)(?<!\b(?:St|Ste|Mt|Ft|Jct|Hwy|Rte|No)\.)\s/i);
   if (!geometry || !first) return null;
   // Work on a schedule ("Nightly Construction ...") is marked a full closure
   // for the whole project, day and night, so it's only ever a minor report.
@@ -164,7 +164,9 @@ export function eventReport(item, time) {
   const partOfRoad = /\b(on|off)?ramp\b|\bHOV\b/i.test(first);
   const closed = item.IsFullClosure === true && !scheduled && !partOfRoad;
   const major = !scheduled && (item.IsFullClosure === true || /major|high|severe/i.test(item.Severity ?? '') || item.EventType === 'closures');
-  return { level: closed ? 3 : major ? 2 : 1, closed, text: first.replace(/\.$/, ''), since: unix(item.LastUpdated) ?? start, geometry };
+  // Traffic still gets past a closure with a local detour, so say there's one.
+  const detour = closed && /\blocal detour\b/i.test(item.Description) && !/detour/i.test(first) ? ', with a local detour' : '';
+  return { level: closed ? 3 : major ? 2 : 1, closed, text: first.replace(/\.$/, '') + detour, since: unix(item.LastUpdated) ?? start, geometry };
 }
 
 // ---- Fetching, on a schedule ----
