@@ -204,6 +204,7 @@
   .pause:has(.spots) .road { grid-area: 1 / 2 / 3 / 3; }
   .spots { grid-column: 3 / -1; padding-bottom: 14px; line-height: 1.3; }
   .spots .plain { height: 40px; font-size: 0.95rem; }
+  .spots p.note { margin: 0 0 8px; }
   .spots ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
   #itinerary .spots li { display: block; min-height: 0; }
   .spots li > span { display: block; color: var(--muted); font-size: 0.95rem; }
@@ -446,7 +447,7 @@
       </section>
       <section>
         <h3>Places to stop</h3>
-        <p>Find places to stop, on a break in Along the way, looks for gas with coffee and food beside it, within 20 minutes of each break. Stop here adds one to the trip in place of the break.</p>
+        <p>Find places to stop, on a break in Along the way, looks for gas with coffee and food beside it, within 20 minutes of each break. If there's no gas that close, it shows the nearest before and after. Stop here adds one to the trip in place of the break.</p>
         <p>They come from OpenStreetMap, for Canada only so far, and are up to a month old. Ones it says are closed when you'd get there are left out, but it often doesn't know the hours, so check before counting on one.</p>
       </section>
       <section>
@@ -1478,8 +1479,11 @@ function drawItinerary({ points }) {
 
 const [GAS, COFFEE, FOOD] = [1, 2, 4];
 const EITHER_WAY = 1200; // seconds of driving before or after a break
+const AT_MOST = 3600; // where there's nothing nearer, the last gas before and the first after
+const DETOUR = 600; // seconds
 const ASIDE = 2500; // metres from the route
 const TOGETHER = 500; // metres from the gas
+const NOT_FOR_CARS = /card ?lock|petro-?pass|commercial|propane|diesel|\bbulk\b|\bmarin(a|e)\b(?! (dr|way))/i;
 let spots = null; // { route, breaks, loading, failed, near: spots by break }
 
 const breaksKey = () => timedBreaks().map(Math.round).join();
@@ -1495,10 +1499,11 @@ function placeFile(name) {
   return placeFiles.get(name);
 }
 
-// The gas stations near a break, each with what's beside it, the best few first.
-async function spotsBeside(along) {
+// The gas stations along the road for so long either side of a break, each with
+// what's beside it, and the ends of that stretch of the road.
+async function gasAround(along, seconds) {
   const { line, times } = route;
-  const reach = EITHER_WAY / pace();
+  const reach = seconds / pace();
   const first = Math.max(0, times.findIndex((time) => time >= along - reach));
   const past = times.findIndex((time) => time > along + reach);
   const last = past < 0 ? times.length - 1 : past;
@@ -1513,23 +1518,41 @@ async function spotsBeside(along) {
   const names = range(lats).flatMap((lat) => range(lons).map((lon) => `${lat}_${lon}`)).filter((name) => tiles.includes(name));
   const rows = (await Promise.all(names.map(placeFile))).flat();
   const places = rows.flatMap(([kinds, name, lat, lon, hours = '']) => {
+    if (kinds & GAS && NOT_FOR_CARS.test(name)) return [];
     const { metres, time } = nearRoute([lon, lat], stretch);
     return metres <= ASIDE ? [{ kinds, name, lat, lon, hours, metres, time }] : [];
   });
-  let gas = places.filter(({ kinds }) => kinds & GAS).map((station) => {
+  const gas = places.filter(({ kinds }) => kinds & GAS).map((station) => {
     const beside = places.filter((place) => metresBetween(place, station) <= TOGETHER)
       .sort((a, b) => metresBetween(a, station) - metresBetween(b, station));
-    const has = beside.reduce((all, { kinds }) => all | kinds, 0);
-    const cost = station.metres / 1000 + (Math.abs(station.time - along) / EITHER_WAY) * 2 + (has & COFFEE ? 0 : 3) + (has & FOOD ? 0 : 3);
-    return { ...station, beside, cost };
-  }).sort((a, b) => a.cost - b.cost);
+    return { ...station, beside, away: Math.abs(station.time - along), far: Math.abs(station.time - along) > EITHER_WAY / pace() };
+  });
+  return { along, from: { time: stretch.times[0], at: stretch.line[0] }, to: { time: stretch.times.at(-1), at: stretch.line.at(-1) }, gas };
+}
+
+// The first so many, leaving out any that are all but the same place as one before.
+function apart(stations, count) {
   const picked = [];
-  while (gas.length && picked.length < 8) {
-    const [best] = gas;
-    picked.push(best);
-    gas = gas.filter((station) => metresBetween(station, best) > 1500); // another place altogether
+  for (const station of stations) {
+    if (picked.length < count && picked.every((other) => metresBetween(station, other) > 1500)) picked.push(station);
   }
-  return { along, from: { time: stretch.times[0], at: stretch.line[0] }, to: { time: stretch.times.at(-1), at: stretch.line.at(-1) }, spots: picked };
+  return picked;
+}
+
+// The stations worth asking the router about for a break: eight at most, so
+// that ten breaks fit in one request.
+async function spotsBeside(along) {
+  const near = await gasAround(along, EITHER_WAY);
+  const cost = ({ metres, away, beside }) => {
+    const has = beside.reduce((all, { kinds }) => all | kinds, 0);
+    return metres / 1000 + (away / EITHER_WAY) * 2 + (has & COFFEE ? 0 : 3) + (has & FOOD ? 0 : 3);
+  };
+  const close = apart(near.gas.sort((a, b) => cost(a) - cost(b)), 8);
+  if (close.length > 2) return { ...near, spots: close };
+  const wide = await gasAround(along, AT_MOST);
+  const far = wide.gas.filter((station) => station.far).sort((a, b) => a.away - b.away);
+  const sides = [far.filter(({ time }) => time < along), far.filter(({ time }) => time > along)];
+  return { ...wide, spots: [...close, ...sides.flatMap((side) => apart(side, 3))] };
 }
 
 // Fills in how many seconds each spot adds to the drive, in one request. Unlike
@@ -1591,15 +1614,20 @@ function openAt(hours, time, zone) {
 
 // The best three for a break, given when the drive gets there: leaving out
 // what's shut, then the least out of the way, preferring coffee and food too.
+// If there are none, the last before the break and the first after it.
 function bestSpots({ from, along }, zone) {
-  return (spots.near.get(Math.round(along)) ?? []).map((spot) => {
+  const found = (spots.near.get(Math.round(along)) ?? []).map((spot) => {
     const extra = spot.detour === undefined ? (spot.metres / 1000) * 120 : spot.detour;
     const at = from + (spot.time - along + extra / 2) * pace();
     const open = spot.beside.filter(({ hours }) => openAt(hours, at, zone) !== false);
     const has = open.reduce((all, { kinds }) => all | kinds, 0);
     const cost = extra / 60 + Math.abs(spot.time - along) / 240 + (has & COFFEE ? 0 : 5) + (has & FOOD ? 0 : 7);
     return { spot, at, extra, open, has, cost };
-  }).filter(({ has, extra }) => has & GAS && extra <= 900).sort((a, b) => a.cost - b.cost).slice(0, 3);
+  }).filter(({ has, extra }) => has & GAS && extra <= DETOUR);
+  const close = found.filter(({ spot }) => !spot.far).sort((a, b) => a.cost - b.cost).slice(0, 3);
+  if (close.length) return close;
+  found.sort((a, b) => a.spot.away - b.spot.away);
+  return [found.find(({ spot }) => spot.time < along), found.find(({ spot }) => spot.time > along)].filter(Boolean);
 }
 
 function spotsNear(pause, zone) {
@@ -1609,16 +1637,21 @@ function spotsNear(pause, zone) {
   if (spots.loading) return box('<span class="note">Looking for gas, coffee and food…</span>');
   if (spots.failed) return box(`<p class="note">Couldn't look for places to stop.</p>${button('Try again')}`);
   const best = bestSpots(pause, zone);
-  if (!best.length) return box('<span class="note">No gas found within 20 minutes of this break. Only places in Canada are listed so far.</span>');
-  return box(`<ul>${best.map(({ spot, at, open }) => {
+  if (!best.length) return box('<span class="note">No gas found within an hour of this break. Only places in Canada are listed so far.</span>');
+  const far = best[0].spot.far ? '<p class="note">No gas by the road within 20 minutes of this break. The nearest:</p>' : '';
+  return box(`${far}<ul>${best.map(({ spot, at, open }) => {
     const pick = (kind) => open.filter(({ kinds }) => kinds & kind);
     const names = [...new Set([pick(GAS)[0], pick(COFFEE)[0], ...pick(FOOD)].filter(Boolean).map(({ name }) => name || 'Gas station'))].slice(0, 4);
-    const town = nearestTown(spot.lat, spot.lon, 1);
+    const place = nearestPlace(spot.lat, spot.lon, 1);
+    const km = place ? kmBetween(place, spot) : Infinity;
+    const town = km <= 15 ? place.name : null;
+    const title = town ?? (km <= 30 ? `${names[0]} near ${place.name}` : names[0]);
+    const listed = (town ? names : names.slice(1)).join(', ');
     const minutes = Math.round((spot.detour * pace()) / 60);
     const off = spot.detour === undefined ? `${distance(Math.max(1, spot.metres / 1000))} off your route` : minutes < 2 ? 'on your way' : `${minutes} min out of your way`;
-    const stop = { name: [names[0], town].filter(Boolean).join(', '), lat: spot.lat, lon: spot.lon, zone, time: spot.time };
-    return `<li><b>${escapeHtml(town ?? names[0])}</b>, ${escapeHtml(shortClock(at, zone))}, ${escapeHtml(off)}
-      <span>${escapeHtml(names.join(', '))}</span>
+    const stop = { name: town ? `${names[0]}, ${town}` : title, lat: spot.lat, lon: spot.lon, zone, time: spot.time };
+    return `<li><b>${escapeHtml(title)}</b>, ${escapeHtml(shortClock(at, zone))}, ${escapeHtml(off)}${listed ? `
+      <span>${escapeHtml(listed)}</span>` : ''}
       <div class="buttons"><button type="button" class="plain" data-stop-here="${escapeHtml(JSON.stringify(stop))}"${stops.length >= 10 ? ' disabled' : ''} aria-label="Stop here: ${escapeHtml(stop.name)}">Stop here</button><a href="${escapeHtml(mapsLink(stop))}" target="_blank" rel="noopener">Open in Maps</a></div></li>`;
   }).join('')}</ul>`);
 }
