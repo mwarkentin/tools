@@ -199,10 +199,10 @@ an adapter of their own, and are the least worth the effort.
    Manitoba, Saskatchewan, Alberta, Yukon, Newfoundland and Labrador and the
    nine states are already a line each in its config. The Worker is
    deployed at `roads.michaelwarkentin.com`, and the page asks it. **Live:
-   Ontario**, since 2026-12-21, and **Manitoba**, since 2026-12-22. New
-   Brunswick's key is waiting for approval, and Saskatchewan shows no way to ask for one. Each
-   site starts once its key is set as a Worker secret
-   (`reports/README.md`).
+   Ontario**, since 2026-12-21, **Manitoba**, since 2026-12-22, and **New
+   Brunswick**, since 2026-12-23. Each site starts once its key is set as a
+   Worker secret (`reports/README.md`). Saskatchewan shows no way to ask for
+   a key.
 3. **Work zones:** WZDx's keyless feeds through the same Worker, for
    lane closures and construction across most of the US.
 4. **Maybe:** the states on their own systems, one by one, or a

@@ -149,6 +149,10 @@ test('reads events in force now, closures worst', () => {
   const read = (Description) => eventReport({ ...base, Description }, NOW).text;
   assert.equal(read('Bridge closed, 2 km east of Highway 75 at Red River in St. Adolphe. Use Highway 210.'), 'Bridge closed, 2 km east of Highway 75 at Red River in St. Adolphe');
   assert.equal(read('Caution on  HWY-3A Both Directions Near Cypress Creek. All lanes closed.'), 'Caution on HWY-3A Both Directions Near Cypress Creek');
+  assert.equal(read('Bridge Inspection/Maintenance on HWY-2 Westbound Near Rte. 940. Reduce speed.'), 'Bridge Inspection/Maintenance on HWY-2 Westbound Near Rte. 940');
+  const bridge = 'Under Construction on HWY-10 Both Directions At Salmon River #1 (Closed Lane) (Chipman) S081. All lanes closed. Activities: Local detour, Traffic lights present.';
+  const detour = eventReport({ ...base, Description: bridge, EventType: 'closures', IsFullClosure: true }, NOW);
+  assert.deepEqual([detour.level, detour.text], [3, 'Under Construction on HWY-10 Both Directions At Salmon River #1 (Closed Lane) (Chipman) S081, with a local detour']);
   const hov = eventReport({ ...base, Description: 'Collision on QEW Toronto bound HOV at BRONTE ROAD, Oakville.', EventType: 'accidentsAndIncidents', IsFullClosure: true }, NOW);
   assert.deepEqual([hov.level, hov.closed], [2, false], 'one lane, not the highway');
   const recurring = eventReport({ ...base, EventType: 'closures', IsFullClosure: true, RecurrenceSchedules: 'Mon-Fri 22:00-05:00' }, NOW);
