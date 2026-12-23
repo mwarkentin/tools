@@ -448,7 +448,7 @@
       <section>
         <h3>Places to stop</h3>
         <p>Find places to stop, on a break in Along the way, looks for gas with coffee and food beside it, within 20 minutes of each break. If there's no gas that close, it shows the nearest before and after. Stop here adds one to the trip in place of the break.</p>
-        <p>They come from OpenStreetMap, for Canada only so far, and are up to a month old. Ones it says are closed when you'd get there are left out, but it often doesn't know the hours, so check before counting on one.</p>
+        <p>They come from OpenStreetMap, for Canada and the US, and are up to a month old. Ones it says are closed when you'd get there are left out, but it often doesn't know the hours, so check before counting on one.</p>
       </section>
       <section>
         <h3>Road reports</h3>
@@ -1637,7 +1637,7 @@ function spotsNear(pause, zone) {
   if (spots.loading) return box('<span class="note">Looking for gas, coffee and food…</span>');
   if (spots.failed) return box(`<p class="note">Couldn't look for places to stop.</p>${button('Try again')}`);
   const best = bestSpots(pause, zone);
-  if (!best.length) return box('<span class="note">No gas found within an hour of this break. Only places in Canada are listed so far.</span>');
+  if (!best.length) return box('<span class="note">No gas found within an hour of this break.</span>');
   const far = best[0].spot.far ? '<p class="note">No gas by the road within 20 minutes of this break. The nearest:</p>' : '';
   return box(`${far}<ul>${best.map(({ spot, at, open }) => {
     const pick = (kind) => open.filter(({ kinds }) => kinds & kind);
