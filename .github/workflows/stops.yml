@@ -42,10 +42,12 @@ jobs:
       - name: Download OpenStreetMap's data
         env:
           FILE: ${{ matrix.extract }}-latest.osm.pbf
+        # Geofabrik sometimes refuses connections for a while. Each wait is twice
+        # the last, so ten tries again take about 17 minutes.
         run: |
           url="https://download.geofabrik.de/north-america/$FILE"
-          curl -fsSL --retry 3 --retry-all-errors -o "$FILE" "$url"
-          curl -fsSL --retry 3 --retry-all-errors "$url.md5" | awk -v file="$FILE" '{print $1 "  " file}' | md5sum -c
+          curl -fsSL --retry 10 --retry-all-errors -o "$FILE" "$url"
+          curl -fsSL --retry 10 --retry-all-errors "$url.md5" | awk -v file="$FILE" '{print $1 "  " file}' | md5sum -c
           ls -l "$FILE"
       - name: Pick out the places
         run: |
