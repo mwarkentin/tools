@@ -96,13 +96,15 @@
   .sign .titled { justify-content: space-between; margin-bottom: 1rem; }
   .sign :focus-visible { outline-color: #0b3d7a; }
   form { display: grid; gap: 14px 24px; }
-  #stops { display: grid; gap: 8px; margin-bottom: 10px; }
+  .ends-row { display: grid; grid-template-columns: minmax(0, 1fr) 46px; gap: 8px; align-items: center; }
+  #stops { display: grid; gap: 8px; }
   .stop { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 8px; align-items: center; position: relative; }
   .stop > label, .stop > input, #locate { grid-row: 1; }
   .stop:not(:has(.side)) > input { grid-column: 2 / -1; }
   .stop:has(#locate) > input { padding-right: 48px; }
-  #locate { grid-column: 2 / -1; justify-self: end; display: grid; place-items: center; width: 46px; height: 46px; padding: 0; border: 0; background: none; color: var(--sign-ink); }
-  #locate:disabled { opacity: 0.4; }
+  #locate, #reverse, #add { display: grid; place-items: center; width: 46px; height: 46px; padding: 0; border: 0; background: none; color: var(--sign-ink); }
+  #locate { grid-column: 2 / -1; justify-self: end; }
+  #locate:disabled, #add:disabled { opacity: 0.4; }
   form label { font-weight: 600; font-size: 0.95rem; }
   form input, form select, .plain { height: 46px; padding: 0 12px; border: 2px solid currentColor; border-radius: 6px; }
   form input, form select { width: 100%; background: #fff; color: var(--sign-ink); color-scheme: light; }
@@ -120,7 +122,7 @@
   #status { font-weight: 600; }
   #status:empty { display: none; }
   .list {
-    position: absolute; z-index: 5; left: 52px; right: 0; top: 50px; margin: 0; padding: 4px; list-style: none;
+    position: absolute; z-index: 5; left: 52px; right: -54px; top: 50px; margin: 0; padding: 4px; list-style: none;
     background: #fff; color: var(--sign-ink); border: 2px solid; border-radius: 6px; box-shadow: 0 8px 20px #0004;
   }
   .list { max-height: min(60vh, 440px); overflow-y: auto; }
@@ -223,6 +225,11 @@
   .credits .note { font-size: 0.875rem; max-width: 80ch; margin-bottom: 8px; }
   .credits a { color: inherit; }
 
+  @media (max-width: 480px) { /* a stop's break goes under its name, to leave room for it */
+    .stop:has(.side) > input, .side { grid-column: 2 / -1; }
+    .side { grid-row: 2; }
+    .side select { flex: 1; max-width: none; }
+  }
   @media (min-width: 820px) {
     form { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); align-items: start; }
     .drive { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
@@ -242,6 +249,8 @@
   <symbol id="ice" viewBox="0 0 28 28"><path d="M9 4h10l3 4H6ZM7 8v2.500h14V8M9.5 12.500c3 2.5-3 5 0 8.500M18.5 12.500c3 2.5-3 5 0 8.500M4 24.500h20"/></symbol>
   <symbol id="fog" viewBox="0 0 28 28"><path d="M5 8h14M9 12.500h15M4 17h16M8 21.500h14"/></symbol>
   <symbol id="wind" viewBox="0 0 28 28"><path d="M3 11h14a3.5 3.5 0 1 0-3.3-4.700M3 15.500h19a3 3 0 1 1-2.8 4.100M3 20h9a2.5 2.5 0 1 1-2.3 3.5"/></symbol>
+  <symbol id="swap" viewBox="0 0 28 28"><path d="M9 23V5M4 10l5-5 5 5M19 5v18M14 18l5 5 5-5"/></symbol>
+  <symbol id="plus" viewBox="0 0 28 28"><path d="M14 5v18M5 14h18"/></symbol>
   <symbol id="here" viewBox="0 0 28 28"><circle cx="14" cy="14" r="7"/><circle cx="14" cy="14" r="2" fill="currentColor"/><path d="M14 3v4M14 21v4M3 14h4M21 14h4"/></symbol>
   <symbol id="calendar" viewBox="0 0 28 28"><path d="M5 7h18v16H5ZM5 12h18M10 4v5M18 4v5"/></symbol>
   <symbol id="cup" viewBox="0 0 28 28"><path d="M5 11h14v5a6 6 0 0 1-6 6h-2a6 6 0 0 1-6-6ZM19 12.500h1.500a3 3 0 0 1 0 6H18M10 3.500c-1.200 1.500 1.200 2.500 0 4.500M14.500 3.500c-1.200 1.500 1.200 2.500 0 4.500M4 25h17"/></symbol>
@@ -257,10 +266,12 @@
       </div>
       <form id="trip" autocomplete="off">
         <div>
-          <div id="stops"></div>
-          <div class="buttons">
-            <button type="button" class="plain" id="add">Add a stop</button>
-            <button type="button" class="plain" id="reverse">Reverse trip</button>
+          <div class="ends-row">
+            <div id="stops"></div>
+            <div>
+              <button type="button" id="reverse" aria-label="Reverse trip" title="Reverse trip"><svg class="icon" aria-hidden="true"><use href="#swap"/></svg></button>
+              <button type="button" id="add" aria-label="Add a stop" title="Add a stop"><svg class="icon" aria-hidden="true"><use href="#plus"/></svg></button>
+            </div>
           </div>
         </div>
         <div class="options">
@@ -411,13 +422,14 @@
     <div>
       <section>
         <h3>Planning a trip</h3>
+        <p>Beside your places, ⇅ reverses the trip and + adds a stop before the end. The crosshair starts from where you are.</p>
         <p>Breaks every so often count hours of driving since the start or since a stop with a break, and skip one that would come less than half an hour before such a stop or the end.</p>
         <p>Plan the next leg saves this trip, then starts another from where it ends, for the day after you arrive.</p>
         <p>Drive times ignore traffic.</p>
       </section>
       <section id="help-roads">
         <h3>Taking another road</h3>
-        <p>When there's more than one good way, pick one above the map. For a road that isn't there, add a stop on it and pick No break, like Edmundston to stay in Canada between Quebec and New Brunswick.</p>
+        <p>When there's more than one good way, pick one above the map. For a road that isn't there, add a stop on it (the + beside your places) and pick No break, like Edmundston to stay in Canada between Quebec and New Brunswick.</p>
       </section>
       <section id="help-compare">
         <h3>Comparing departure times</h3>
