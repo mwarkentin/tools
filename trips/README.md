@@ -35,6 +35,9 @@ passkeys, phones and recovery code are all gone.
   limit on requests is Cloudflare's own count.
 - **Never change `RP_ID`.** Passkeys are made for `michaelwarkentin.com`, so
   that games could take the same ones, and stop working if it changes.
+- **Keep a passkey's name general.** Phones list one as "My account" for
+  michaelwarkentin.com. It keeps the name it was made with: the first few say
+  "My trips", and still work.
 - **The page's constants are part of the format** too: `PRF_INPUT`, the rounds
   and what each box is sealed for. Changing one locks people out.
 
