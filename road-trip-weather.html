@@ -667,23 +667,38 @@ async function fetchRoutes() {
   return found;
 }
 
+// The routers take every road at 80% of its speed limit, which is about right in
+// a town but makes a highway drive a quarter longer than other maps say. So
+// drive faster roads at the limit, and phase that in from 50 to 80 km/h.
+function realSeconds(seconds, metres) {
+  const speed = seconds ? (metres / seconds) * 3.6 : 0; // the router's: 40 for a limit of 50, 64 for 80
+  return seconds / (1 + 0.25 * Math.min(1, Math.max(0, (speed - 40) / 24)));
+}
+
 function readRoute(found) {
-  // Seconds and km from the start at each point of the line. Annotations leave
-  // out time lost at turns, so stretch each leg to the total reported for it.
+  // Seconds and km from the start at each point of the line, and the router's
+  // own seconds, to compare with others it gives. Annotations leave out time
+  // lost at turns, so stretch each leg to include it.
   const times = [0];
+  const mapped = [0];
   const distances = [0];
   const legEnds = [];
   for (const leg of found.legs) {
-    const start = times.at(-1);
-    const sum = leg.annotation.duration.reduce((total, seconds) => total + seconds, 0);
-    const stretch = sum ? leg.duration / sum : 1;
-    leg.annotation.duration.forEach((seconds, i) => {
-      times.push(times.at(-1) + seconds * stretch);
-      distances.push(distances.at(-1) + leg.annotation.distance[i] / 1000);
+    const { duration: router, distance: metres } = leg.annotation;
+    const real = router.map((seconds, i) => realSeconds(seconds, metres[i]));
+    const [routerSum, realSum] = [router, real].map((all) => all.reduce((total, seconds) => total + seconds, 0));
+    const [start, routerStart, legSeconds] = [times.at(-1), mapped.at(-1), realSum + leg.duration - routerSum];
+    let [spent, routerSpent] = [0, 0];
+    real.forEach((seconds, i) => {
+      spent += seconds;
+      routerSpent += router[i];
+      times.push(start + (realSum ? (spent / realSum) * legSeconds : 0));
+      mapped.push(routerStart + (routerSum ? (routerSpent / routerSum) * leg.duration : 0));
+      distances.push(distances.at(-1) + metres[i] / 1000);
     });
-    legEnds.push(start + leg.duration);
+    legEnds.push(start + legSeconds);
   }
-  const result = { line: found.geometry.coordinates, times, distances, legEnds, seconds: found.duration, km: found.distance / 1000 };
+  const result = { line: found.geometry.coordinates, times, mapped, distances, legEnds, seconds: legEnds.at(-1), km: found.distance / 1000 };
   return { ...result, key: routeKey(), samples: sampleRoute(result) };
 }
 
@@ -1367,7 +1382,7 @@ function drawRoutes() {
   $('routes').hidden = routes.length < 2 || Boolean(drive);
   $('route-options').innerHTML = routes.map((option, i) => {
     const name = option.via.length ? `Via ${option.via.join(' and ')}` : `Route ${i + 1}`;
-    const facts = `${i ? '' : 'Fastest, '}${duration(option.seconds * pace())}, ${distance(option.km)}`;
+    const facts = `${option.seconds > Math.min(...routes.map(({ seconds }) => seconds)) ? '' : 'Fastest, '}${duration(option.seconds * pace())}, ${distance(option.km)}`;
     return `<button type="button" class="plain" data-route="${i}" aria-pressed="${option === route}">${escapeHtml(name)}<small>${facts}</small></button>`;
   }).join('');
 }
@@ -1517,7 +1532,7 @@ async function filesAlong(line) {
 // The gas stations along the road between two times, each with what's beside
 // it, and the ends of that stretch of the road.
 async function gasBetween(start, end) {
-  const { line, times } = route;
+  const { line, times, mapped = times } = route; // a trip kept before the two were told apart has only the router's times
   const first = Math.max(0, times.findIndex((time) => time >= start));
   const past = times.findIndex((time) => time > end);
   const last = past < 0 ? times.length - 1 : past;
@@ -1534,7 +1549,7 @@ async function gasBetween(start, end) {
       .sort((a, b) => metresBetween(a, station) - metresBetween(b, station));
     return { ...station, beside };
   });
-  return { from: { time: stretch.times[0], at: stretch.line[0] }, to: { time: stretch.times.at(-1), at: stretch.line.at(-1) }, gas };
+  return { from: stretch.line[0], to: stretch.line.at(-1), mapped: mapped[last] - mapped[first], gas };
 }
 
 // The first so many, leaving out any that are all but the same place as one before.
@@ -1573,14 +1588,14 @@ async function spotsBeside(along) {
 // Fills in how many seconds each spot adds to the drive, in one request. Unlike
 // a distance, that knows about rivers, and the far side of a divided highway.
 async function addDetours(groups) {
-  const points = groups.flatMap(({ from, to, spots: found }) => [from.at, to.at, ...found.map(({ lat, lon }) => [lon, lat])]);
+  const points = groups.flatMap(({ from, to, spots: found }) => [from, to, ...found.map(({ lat, lon }) => [lon, lat])]);
   const path = `/table/v1/driving/${points.map(([lon, lat]) => `${lon.toFixed(5)},${lat.toFixed(5)}`).join(';')}?annotations=duration`;
   const { durations } = await fetchJson(ROUTERS[0] + path, 'routing', 1).catch(() => fetchJson(ROUTERS[1] + path, 'routing', 1));
   let start = 0;
-  for (const { from, to, spots: found } of groups) {
+  for (const { mapped, spots: found } of groups) {
     found.forEach((spot, i) => {
       const [there, back] = [durations[start][start + 2 + i], durations[start + 2 + i][start + 1]];
-      spot.detour = there === null || back === null ? Infinity : Math.max(0, there + back - (to.time - from.time));
+      spot.detour = there === null || back === null ? Infinity : Math.max(0, there + back - mapped);
     });
     start += found.length + 2;
   }
@@ -1961,7 +1976,7 @@ async function check(action) {
       const kept = await findKept();
       if (id !== latestCheck) return;
       let found = null;
-      if (!kept || now() - kept.routed > ROUTE_DAYS * 86400) {
+      if (!kept?.route.mapped || now() - kept.routed > ROUTE_DAYS * 86400) {
         found = await fetchRoutes().catch((error) => { if (!kept) throw error; });
         if (id !== latestCheck) return;
       }

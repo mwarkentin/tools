@@ -32,14 +32,17 @@ COUNTRIES = {"CA": "Canada", "US": "United States", "VI": "U.S. Virgin Islands"}
 
 
 def route_reply(url: str) -> dict:
-    """A straight line through the stops, taking three hours between each pair."""
+    """A straight line through the stops, taking three hours between each pair.
+
+    The routers take 80% of the speed limit, so they say 3 h 45 min, at 72 km/h, and the page corrects it.
+    """
     stops = [[float(n) for n in point.split(",")] for point in urlsplit(url).path.split("/")[-1].split(";")]
     line, legs = [stops[0]], []
     for (lon1, lat1), (lon2, lat2) in zip(stops, stops[1:]):
         line += [[lon1 + (lon2 - lon1) * i / 60, lat1 + (lat2 - lat1) * i / 60] for i in range(1, 61)]
-        annotation = {"duration": [180] * 60, "distance": [4500] * 60}
-        legs.append({"duration": 10800, "distance": 270000, "annotation": annotation})
-    total = {"duration": 10800 * len(legs), "distance": 270000 * len(legs)}
+        annotation = {"duration": [225] * 60, "distance": [4500] * 60}
+        legs.append({"duration": 13500, "distance": 270000, "annotation": annotation})
+    total = {"duration": 13500 * len(legs), "distance": 270000 * len(legs)}
     geometry = {"type": "LineString", "coordinates": line}
     return {"code": "Ok", "routes": [{**total, "legs": legs, "geometry": geometry}]}
 
@@ -121,6 +124,44 @@ def test_opening_the_page_calls_nothing(page: Page, site_url, requests):
     expect(page.locator("#stop-0")).to_have_value("Toronto")
     expect(page.locator("#results")).to_be_hidden()
     assert requests == []
+
+
+def test_drives_highways_at_the_limit_and_towns_slower(page: Page, site_url, requests):
+    # The routers' speeds are 80% of the limit: 40 in town, 52 where it's 65, and 88 on a highway where it's 110.
+    pieces = [(3600, 40), (3600, 52), (4 * 3600, 88)]
+    annotation = {"duration": [seconds for seconds, _ in pieces], "distance": [seconds / 3.6 * speed for seconds, speed in pieces]}
+    total = {"duration": 6 * 3600 + 300, "distance": sum(annotation["distance"])}  # five minutes at turns
+    line = {"type": "LineString", "coordinates": [[-79.4, 43.7], [-78.4, 44.0], [-77.4, 44.3], [-73.6, 45.5]]}
+    reply = {"code": "Ok", "routes": [{**total, "legs": [{**total, "annotation": annotation}], "geometry": line}]}
+    page.route("**/route/v1/driving/**", lambda route: route.fulfill(json=reply, headers=CORS))
+    page.goto(site_url + trip(TORONTO, MONTREAL))
+    # An hour in town, 53 min at 58 km/h, 3 h 12 min at 110, and the turns.
+    expect(page.locator("#facts")).to_contain_text("arrive at 2:10 PM. 444 km, 5 h 10 min.")
+
+
+def test_a_trip_kept_with_the_routers_own_times_is_looked_up_again(page: Page, site_url, requests):
+    page.goto(site_url + trip(TORONTO, MONTREAL))
+    expect(page.locator("#facts")).to_contain_text("270 km, 3 h.")
+    page.wait_for_function("""async () => {
+      const open = indexedDB.open('road-trip-weather');
+      const db = await new Promise((resolve) => { open.onsuccess = () => resolve(open.result); });
+      const trips = db.transaction('trips', 'readwrite').objectStore('trips');
+      const all = await new Promise((resolve) => { const ask = trips.getAll(); ask.onsuccess = () => resolve(ask.result); });
+      for (const kept of all) {
+        for (const option of [kept.route, ...kept.routes]) delete option.mapped;
+        trips.put(kept);
+      }
+      db.close();
+      return all.length;
+    }""")
+    before = requests.count("router.project-osrm.org")
+    page.reload()
+    expect(page.locator("#facts")).to_contain_text("270 km, 3 h.")
+    assert requests.count("router.project-osrm.org") == before + 1
+    page.wait_for_timeout(300)  # to be kept
+    page.reload()
+    expect(page.locator("#facts")).to_contain_text("270 km, 3 h.")
+    assert requests.count("router.project-osrm.org") == before + 1  # and then it's kept
 
 
 def test_typed_places_are_looked_up_when_checking(page: Page, site_url, requests):
@@ -323,7 +364,7 @@ def road(corners: list[tuple[float, float]], hours: float) -> dict:
         for i in range(1, 21)
     ]
     steps = len(line) - 1
-    seconds, metres = hours * 3600, hours * 95000
+    seconds, metres = hours * 3600 / 0.8, hours * 95000  # the router's, at 80% of the limit
     annotation = {"duration": [seconds / steps] * steps, "distance": [metres / steps] * steps}
     legs = [{"duration": seconds, "distance": metres, "annotation": annotation}]
     return {"duration": seconds, "distance": metres, "legs": legs, "geometry": {"type": "LineString", "coordinates": line}}
@@ -899,8 +940,8 @@ def with_places(page: Page, site_url: str, places: list, minutes: list[float] | 
         if isinstance(minutes, int):
             return route.fulfill(status=minutes, json={}, headers=CORS)
         points = [[float(n) for n in point.split(",")] for point in urlsplit(route.request.url).path.split("/")[-1].split(";")]
-        # Toronto to Montréal takes three hours, evenly by longitude; add the detour.
-        stretch = (points[1][0] - points[0][0]) / (79.3986 - 73.5878) * 10800
+        # Toronto to Montréal takes the router 3 h 45 min, evenly by longitude; add the detour.
+        stretch = (points[1][0] - points[0][0]) / (79.3986 - 73.5878) * 13500
         durations = [[0.0] * len(points) for _ in points]
         for i, (lon, lat) in enumerate(points[2:], 2):
             nearest = min(range(len(stations)), key=lambda k: abs(stations[k][2] - lat) + abs(stations[k][3] - lon))
