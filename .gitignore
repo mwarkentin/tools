@@ -13,3 +13,6 @@ __pycache__/
 
 # The road reports Worker's local secrets (reports/README.md)
 .dev.vars
+
+# The saved trips Worker's dependencies (trips/)
+node_modules/
