@@ -164,7 +164,14 @@
   .verdict { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 20px; align-items: center; padding-block: 1.6rem; }
   .verdict > svg { width: clamp(76px, 17vw, 132px); display: block; }
   #headline { font-size: clamp(1.5rem, 4.6vw, 2.5rem); line-height: 1.1; text-wrap: balance; }
-  #facts { margin-top: 8px; max-width: 62ch; }
+  #facts { margin-top: 10px; border-collapse: collapse; }
+  #facts th { padding: 3px 18px 3px 0; color: var(--muted); font-weight: 400; text-align: left; vertical-align: top; }
+  #facts td { padding: 3px 0; font-weight: 600; }
+  @media (max-width: 40rem) { /* the headline beside the sign, and the rest below, all the way across */
+    .verdict { gap: 0 16px; }
+    .verdict > div { display: contents; }
+    .verdict > div > :not(h2) { grid-column: 1 / -1; justify-self: start; }
+  }
   #better { margin-top: 12px; height: auto; min-height: 46px; padding: 8px 14px; text-align: left; }
   #before { margin-top: 8px; }
   #saving, #driving .buttons { margin-top: 12px; }
@@ -250,10 +257,10 @@
   .place .report.stale { opacity: 0.6; }
   .place .warn { font-weight: 600; }
   #reports-note b { color: var(--fg); }
+  .link { padding: 0; border: 0; background: none; font-size: inherit; text-decoration: underline; }
   #reports-note .missing::before { content: "⚠︎ "; }
   #reports-note:empty, #map-key[hidden] { display: none; }
   #reports-note { margin-top: 8px; }
-  #reports-note b { color: var(--fg); }
   .temp { font-weight: 700; font-size: 1.25rem; line-height: 1.1; text-align: right; }
   .credits .note { font-size: 0.875rem; max-width: 80ch; margin-bottom: 8px; }
   .credits a { color: inherit; }
@@ -394,7 +401,7 @@
       </svg>
       <div>
         <h2 id="headline" aria-live="polite"></h2>
-        <p id="facts"></p>
+        <table id="facts"></table>
         <p id="before" class="note" hidden></p>
         <p id="reports-note" class="note" aria-live="polite"></p>
         <button type="button" class="plain" id="better" hidden></button>
@@ -456,7 +463,7 @@
 
   <section class="band wrap credits">
     <p class="note">No road report doesn't mean a clear road: before you leave, check your provincial or state 511 service for closures and surface conditions.</p>
-    <p class="note">Road reports from <a href="https://www.donneesquebec.ca/recherche/dataset/condition-routiere-hivernale-du-reseau-routier-mtq">Transports Québec</a> (CC BY 4.0), <a href="https://www.drivebc.ca/">DriveBC</a> (Open Government Licence – British Columbia) and the 511 services named with the forecast. Weather warnings from <a href="https://weather.gc.ca/">Environment and Climate Change Canada</a> and the US <a href="https://www.weather.gov/">National Weather Service</a>. Weather and place search by <a href="https://open-meteo.com/">Open-Meteo</a> (CC BY 4.0). Routes by <a href="https://project-osrm.org/">OSRM</a> and <a href="https://routing.openstreetmap.de/about.html">FOSSGIS</a>, data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (<a href="https://www.openstreetmap.org/fixthemap">fix the map</a>), as are places to stop. Map by <a href="https://openfreemap.org/">OpenFreeMap</a>. Town names from <a href="https://www.geonames.org/">GeoNames</a> (CC BY 4.0).</p>
+    <p class="note">Road reports from <a href="https://www.donneesquebec.ca/recherche/dataset/condition-routiere-hivernale-du-reseau-routier-mtq">Transports Québec</a> (CC BY 4.0), <a href="https://www.drivebc.ca/">DriveBC</a> (Open Government Licence – British Columbia) and the 511 services named under <button type="button" class="link" data-help="help-reports">Road reports in Help</button>. Weather warnings from <a href="https://weather.gc.ca/">Environment and Climate Change Canada</a> and the US <a href="https://www.weather.gov/">National Weather Service</a>. Weather and place search by <a href="https://open-meteo.com/">Open-Meteo</a> (CC BY 4.0). Routes by <a href="https://project-osrm.org/">OSRM</a> and <a href="https://routing.openstreetmap.de/about.html">FOSSGIS</a>, data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (<a href="https://www.openstreetmap.org/fixthemap">fix the map</a>), as are places to stop. Map by <a href="https://openfreemap.org/">OpenFreeMap</a>. Town names from <a href="https://www.geonames.org/">GeoNames</a> (CC BY 4.0).</p>
   </section>
 
   <dialog id="help" aria-labelledby="help-title">
@@ -487,9 +494,10 @@
         <p>They come from OpenStreetMap, for Canada and the US, and are up to a month old. Ones it says are closed when you'd get there are left out, but it often doesn't know the hours, so check before counting on one.</p>
         <p>Once you've left, Find next stop shows the next three up ahead with gas, coffee and food, or just gas if there aren't three within an hour. Your device works that out itself, so they're as near the road as the map shows, not counting the turns to get there.</p>
       </section>
-      <section>
+      <section id="help-reports">
         <h3>Road reports</h3>
-        <p>This is mostly a weather forecast. Road reports show what's reported now, and only in the places named with the forecast. They're faded more than three hours into the drive, since they'll likely have changed by then.</p>
+        <p id="coverage">Road reports cover only Québec, British Columbia, New Brunswick, Ontario and Manitoba so far.</p>
+        <p>This is mostly a weather forecast, and road reports show what's reported now. They're faded more than three hours into the drive, since they'll likely have changed by then.</p>
       </section>
       <section>
         <h3>On the road</h3>
@@ -1345,40 +1353,52 @@ function headline({ points, worst }) {
   return text;
 }
 
+// The trip at a glance: a row for each label and what it is, if there's anything.
+function drawFacts(rows) {
+  $('facts').innerHTML = rows.filter(([, value]) => value)
+    .map(([label, value]) => `<tr><th scope="row">${escapeHtml(label)}</th> <td>${escapeHtml(value)}</td></tr>`).join('\n');
+}
+
 function drawVerdict(plan) {
   const [first, last] = [plan.points[0], plan.points.at(-1)];
   const temperatures = plan.worst ? plan.points.map(({ weather }) => weather.temperature) : [];
   const [coldest, warmest] = [Math.min(...temperatures), Math.max(...temperatures)].map(degrees);
-  const arrivalDay = day(last.at, last.zone) === day(first.at, first.zone) ? '' : `${day(last.at, last.zone)} `;
+  const temperature = plan.worst && (coldest === warmest ? coldest : `${coldest} to ${warmest}`);
+  const arrivalDay = day(last.at, last.zone) === day(first.at, first.zone) ? '' : `${day(last.at, last.zone)} at `;
   $('headline').textContent = plan.worst ? headline(plan) : drive ? 'No forecast for the rest of this drive' : 'Too far ahead for a forecast';
   $('headline-icon').setAttribute('href', `#${plan.worst ? iconFor(plan.worst) : 'calendar'}`);
   $('diamond').setAttribute('fill', plan.worst?.kind ? '#ffc91f' : '#e9ebe4');
   if (drive) {
-    drawDriving(plan, `${coldest === warmest ? coldest : `${coldest} to ${warmest}`} along the way`);
+    drawDriving(plan, temperature);
     return;
   }
   const count = (number, one) => number && `${number} ${one}${number > 1 ? 's' : ''}`;
   const rests = [count(stops.slice(1, -1).filter(({ rest }) => rest).length, 'stop'), count(timedBreaks().length, 'break')].filter(Boolean).join(' and ');
-  $('facts').textContent = [
-    `Leave ${day(first.at, first.zone)} at ${clock(first.at, first.zone)} and arrive ${arrivalDay}at ${clock(last.at, last.zone)}`,
-    `${distance(route.km)}, ${duration(route.seconds * pace())}${rests ? ` of driving, ${duration(tripSeconds())} with ${rests}` : ''}`,
-    plan.worst
-      ? `${coldest === warmest ? coldest : `${coldest} to ${warmest}`} along the way`
-      : `The forecast should reach this drive around ${forecastDay(last.at, first.zone)}`,
-  ].map((sentence) => `${sentence.replace(/\.$/, '')}.`).join(' ');
+  drawFacts([
+    ['Leave', `${day(first.at, first.zone)} at ${clock(first.at, first.zone)}`],
+    ['Arrive', `${arrivalDay}${clock(last.at, last.zone)}`],
+    ['Driving', `${distance(route.km)}, ${duration(route.seconds * pace())}`],
+    [`With ${rests}`, rests && duration(tripSeconds())],
+    ['Temperature', temperature],
+    ['Forecast', !plan.worst && `Due around ${forecastDay(last.at, first.zone)}`],
+  ]);
   drawReportsNote(plan);
 }
 
-function drawDriving({ points, worst, position }, temperatures) {
+function drawDriving({ points, worst, position }, temperature) {
   const [first, last] = [points[0], points.at(-1)];
   const { name } = stops.at(-1);
   if (position.arrived) {
     $('headline').textContent = position.located ? `You've arrived in ${name}` : `You should be in ${name} by now`;
-    $('facts').textContent = `${distance(route.km)} from ${stops[0].name}.`;
+    drawFacts([['Driven', `${distance(route.km)} from ${stops[0].name}`]]);
     $('reports-note').textContent = '';
   } else {
-    const arrivalDay = day(last.at, last.zone) === day(now(), first.zone) ? '' : `${day(last.at, last.zone)} `;
-    $('facts').textContent = `Arrive ${arrivalDay}at ${clock(last.at, last.zone)}. ${distance(last.km - first.km)} and ${duration(last.at - now())} to go. ${worst ? `${temperatures}.` : ''}`;
+    const arrivalDay = day(last.at, last.zone) === day(now(), first.zone) ? '' : `${day(last.at, last.zone)} at `;
+    drawFacts([
+      ['Arrive', `${arrivalDay}${clock(last.at, last.zone)}`],
+      ['To go', `${distance(last.km - first.km)}, ${duration(last.at - now())}`],
+      ['Temperature', temperature],
+    ]);
     drawReportsNote({ points, worst });
   }
   const { fix, problem } = drive;
@@ -1394,6 +1414,15 @@ function drawDriving({ points, worst, position }, temperatures) {
   drawAhead();
 }
 
+// Where the road reports are for, and the 511 sites they're from, in Help.
+function drawCoverage({ covered }) {
+  if (!covered.length) return;
+  const listed = (items) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`);
+  const areas = covered.flatMap(({ areas: names = [] }) => names);
+  const links = covered.map(({ name, url }) => `<a href="${escapeHtml(url)}">${escapeHtml(name)}</a>`);
+  $('coverage').innerHTML = `Road reports cover only ${escapeHtml(listed(['Québec', 'British Columbia', ...areas]))} so far. Those for ${escapeHtml(listed(areas))} come from ${listed(links)}.`;
+}
+
 function drawReportsNote({ points, worst }) {
   if (!worst || reports?.route !== route) {
     $('reports-note').textContent = '';
@@ -1403,6 +1432,7 @@ function drawReportsNote({ points, worst }) {
     $('reports-note').textContent = 'Checking road reports and weather warnings…';
     return;
   }
+  drawCoverage(reports);
   const place = ({ name, km }) => name ?? `the ${distance(km)} mark`;
   const found = points.map((point) => ({ point, ...reportsAt(point) }));
   const closures = [...new Set(found.flatMap(({ roads }) => roads.filter(({ level }) => level === 3).map(({ text }) => text)))];
@@ -1413,13 +1443,6 @@ function drawReportsNote({ points, worst }) {
   if (warnings.size) parts.push(`${[...warnings].map(([name, point], i) => `${escapeHtml(i ? name.toLowerCase() : name)} near ${escapeHtml(place(point))}`).join(', ')}.`);
   parts.push(...old);
   if (reports.failed.length) parts.unshift(`<b class="missing">Couldn't get reports from ${escapeHtml(reports.failed.join(' or '))}.</b>`);
-  const listed = (items) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`);
-  const areas = reports.covered.flatMap(({ areas: names = [] }) => names);
-  parts.push(`Road reports cover only ${escapeHtml(listed(['Québec', 'British Columbia', ...areas]))} so far.`);
-  if (areas.length) {
-    const links = reports.covered.map(({ name, url }) => `<a href="${escapeHtml(url)}">${escapeHtml(name)}</a>`);
-    parts.push(`Those for ${escapeHtml(listed(areas))} come from ${listed(links)}.`);
-  }
   $('reports-note').innerHTML = parts.join(' ');
 }
 

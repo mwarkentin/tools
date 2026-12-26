@@ -136,7 +136,7 @@ def test_drives_highways_at_the_limit_and_towns_slower(page: Page, site_url, req
     page.route("**/route/v1/driving/**", lambda route: route.fulfill(json=reply, headers=CORS))
     page.goto(site_url + trip(TORONTO, MONTREAL))
     # An hour in town, 53 min at 58 km/h, 3 h 12 min at 110, and the turns.
-    expect(page.locator("#facts")).to_contain_text("arrive at 2:10 PM. 444 km, 5 h 10 min.")
+    expect(page.locator("#facts")).to_contain_text("Arrive 2:10 PM Driving 444 km, 5 h 10 min Temperature")
 
 
 def test_compares_when_you_would_leave_and_arrive(page: Page, site_url, requests):
@@ -160,13 +160,13 @@ def test_compares_when_you_would_leave_and_arrive(page: Page, site_url, requests
 
     # Over a day's drive, an hour wouldn't say which day.
     reopen(page, site_url + trip(TORONTO, KINGSTON.replace(",60,", ",720,"), MONTREAL, TORONTO))
-    expect(page.locator("#facts")).to_contain_text("9 h of driving, 21 h with 1 stop.")
+    expect(page.locator("#facts")).to_contain_text("9 h With 1 stop 21 h")
     expect(page.locator("#arrive-label")).to_be_hidden()
 
 
 def test_a_trip_kept_with_the_routers_own_times_is_looked_up_again(page: Page, site_url, requests):
     page.goto(site_url + trip(TORONTO, MONTREAL))
-    expect(page.locator("#facts")).to_contain_text("270 km, 3 h.")
+    expect(page.locator("#facts")).to_contain_text("270 km, 3 h Temperature")
     page.wait_for_function("""async () => {
       const open = indexedDB.open('road-trip-weather');
       const db = await new Promise((resolve) => { open.onsuccess = () => resolve(open.result); });
@@ -181,11 +181,11 @@ def test_a_trip_kept_with_the_routers_own_times_is_looked_up_again(page: Page, s
     }""")
     before = requests.count("router.project-osrm.org")
     page.reload()
-    expect(page.locator("#facts")).to_contain_text("270 km, 3 h.")
+    expect(page.locator("#facts")).to_contain_text("270 km, 3 h Temperature")
     assert requests.count("router.project-osrm.org") == before + 1
     page.wait_for_timeout(300)  # to be kept
     page.reload()
-    expect(page.locator("#facts")).to_contain_text("270 km, 3 h.")
+    expect(page.locator("#facts")).to_contain_text("270 km, 3 h Temperature")
     assert requests.count("router.project-osrm.org") == before + 1  # and then it's kept
 
 
@@ -200,7 +200,7 @@ def test_typed_places_are_looked_up_when_checking(page: Page, site_url, requests
     expect(page.locator("#stop-0")).to_have_value("Bradford")
     expect(page.locator("#stop-1")).to_have_value("Saint-Hyacinthe")
     expect(page.locator("#facts")).to_have_text(
-        "Leave Sun, Dec 20 at 9:00 AM and arrive at 12:00 PM. 270 km, 3 h. −4° along the way."
+        "Leave Sun, Dec 20 at 9:00 AM Arrive 12:00 PM Driving 270 km, 3 h Temperature −4°"
     )
     expect(page.locator("#itinerary li").first).to_contain_text("Light snow, 0.4 cm/h, 80% chance")
 
@@ -281,7 +281,7 @@ def test_link_restores_stops_breaks_pace_and_units(page: Page, site_url, request
     page.goto(site_url + trip(TORONTO, KINGSTON, MONTREAL, units="imperial", pace="1.5"))
 
     # Six hours of driving, half as long again, plus an hour in Kingston.
-    expect(page.locator("#facts")).to_contain_text("arrive at 7:00 PM. 336 mi, 9 h of driving, 10 h with 1 stop. 25° along")
+    expect(page.locator("#facts")).to_contain_text("Arrive 7:00 PM Driving 336 mi, 9 h With 1 stop 10 h Temperature 25°")
     kingston = page.locator("#itinerary li", has=page.locator(".major", has_text="Kingston"))
     expect(kingston).to_contain_text("1:30 PM")
     expect(page.locator("#itinerary li", has=page.locator(".major", has_text="Kingston")).locator("+ li")).to_contain_text(
@@ -482,14 +482,14 @@ def test_one_road_offers_no_choice(page: Page, site_url, requests):
 
 def test_breaks_every_so_often_without_a_place(page: Page, site_url, requests):
     page.goto(site_url + trip(TORONTO, MONTREAL))
-    expect(page.locator("#facts")).to_contain_text("arrive at 12:00 PM. 270 km, 3 h.")
+    expect(page.locator("#facts")).to_contain_text("Arrive 12:00 PM Driving 270 km, 3 h Temperature")
     expect(page.locator("#break-length")).to_be_disabled()
     fetched = requests.count("api.open-meteo.com")
 
     # Three hours of driving: a break after an hour and a half, none just before arriving.
     page.select_option("#break-every", "90")
     page.select_option("#break-length", "45")
-    expect(page.locator("#facts")).to_contain_text("arrive at 12:45 PM. 270 km, 3 h of driving, 3 h 45 min with 1 break.")
+    expect(page.locator("#facts")).to_contain_text("Arrive 12:45 PM Driving 270 km, 3 h With 1 break 3 h 45 min")
     stop = page.locator("#itinerary li.pause")
     expect(stop).to_have_count(1)
     expect(stop).to_have_text(re.compile(r"\s*10:30 AM\s*Break for 45 minBack on the road at 11:15 AM\s*"))
@@ -499,19 +499,19 @@ def test_breaks_every_so_often_without_a_place(page: Page, site_url, requests):
     assert "breaks=90%2C45" in page.url
 
     page.select_option("#break-every", "360")  # six hours: none in a three-hour drive
-    expect(page.locator("#facts")).to_contain_text("270 km, 3 h.")
+    expect(page.locator("#facts")).to_contain_text("270 km, 3 h Temperature")
     page.select_option("#break-every", "90")
 
     page.reload()
     expect(page.locator("#break-every")).to_have_value("90")
     expect(page.locator("#break-length")).to_have_value("45")
-    expect(page.locator("#facts")).to_contain_text("3 h 45 min with 1 break")
+    expect(page.locator("#facts")).to_contain_text("With 1 break 3 h 45 min")
 
 
 def test_a_stop_with_a_break_restarts_the_count(page: Page, site_url, requests):
     # Three hours to Kingston, an hour there, three more: a break in each half, not two in a row.
     page.goto(site_url + trip(TORONTO, KINGSTON, MONTREAL, breaks="120,30"))
-    expect(page.locator("#facts")).to_contain_text("6 h of driving, 8 h with 1 stop and 2 breaks.")
+    expect(page.locator("#facts")).to_contain_text("6 h With 1 stop and 2 breaks 8 h")
     expect(page.locator("#itinerary li.pause", has_text="Break for 30 min")).to_have_count(2)
 
 
@@ -525,7 +525,7 @@ def test_breaks_default_to_half_an_hour_every_three_and_a_half(page: Page, site_
     old_link = "/road-trip-weather#" + urlencode([("s", TORONTO), ("s", KINGSTON), ("s", MONTREAL), ("pace", "1.5")])
     page.goto("about:blank")
     page.goto(site_url + old_link)
-    expect(page.locator("#facts")).to_contain_text("9 h of driving, 11 h with 1 stop and 2 breaks.")
+    expect(page.locator("#facts")).to_contain_text("9 h With 1 stop and 2 breaks 11 h")
     expect(page.locator("#itinerary li.pause", has_text="Break for 30 min")).to_have_count(2)
     assert "breaks=210%2C30" in page.url
 
@@ -579,7 +579,7 @@ def test_shows_road_reports_along_the_route(page: Page, site_url, requests):
     expect(last.locator(".report")).to_have_text("Reported 8:30 AM: Snow covered, reduced visibility")
     expect(page.locator("#itinerary")).not_to_contain_text("Ice covered")
     expect(page.locator("#itinerary li[data-index]").first.locator(".report")).to_have_count(0)
-    expect(page.locator("#reports-note")).to_have_text("Road reports cover only Québec and British Columbia so far.")
+    expect(page.locator("#reports-note")).to_be_empty()
     assert "urn:ogc:def:crs:OGC:1.3:CRS84" in roads[0] and "bbox=-79.449,43.656,-73.538,45.559" in roads[0]
 
     # Leaving tomorrow, a report of now has likely changed by then.
@@ -675,9 +675,11 @@ def test_shows_511_reports_from_the_worker(page: Page, site_url, requests):
 
     note = page.locator("#reports-note")
     expect(note).to_contain_text("Reported closed: Highway 401 eastbound closed at Kingston.")
-    expect(note).to_contain_text("Road reports cover only Québec, British Columbia and Ontario so far. Those for Ontario come from Ontario 511.")
-    expect(note.get_by_role("link", name="Ontario 511")).to_have_attribute("href", "https://511on.ca")
-    expect(note).not_to_contain_text("Nowhere")
+    page.get_by_role("button", name="Road reports in Help").click()
+    coverage = page.get_by_role("dialog").get_by_text("Road reports cover only Québec, British Columbia and Ontario so far. Those for Ontario come from Ontario 511.")
+    expect(coverage).to_be_in_viewport()
+    expect(coverage.get_by_role("link", name="Ontario 511")).to_have_attribute("href", "https://511on.ca")
+    page.keyboard.press("Escape")
     expect(page.locator("#itinerary .report")).to_have_text(["Reported 8:30 AM: Highway 401 eastbound closed at Kingston"])
     assert asked == [f"{WORKER}/reports?bbox=-79.449,43.656,-73.538,45.559"]
 
@@ -698,20 +700,20 @@ def test_says_which_511_sites_could_not_be_had(page: Page, site_url, requests):
     sources = [{"id": "on", "name": "Ontario 511", "ok": False}]
     fake(page, "roads.test", lambda url: worker_reply(sources=sources))
     page.goto(site_url + with_worker(trip(TORONTO, MONTREAL)))
-    expect(page.locator("#reports-note")).to_have_text("Couldn't get reports from Ontario 511. Road reports cover only Québec and British Columbia so far.")
+    expect(page.locator("#reports-note")).to_have_text("Couldn't get reports from Ontario 511.")
 
 
 def test_keeps_working_when_the_worker_cannot_be_reached(page: Page, site_url, requests):
     page.route(f"{WORKER}/**", lambda route: route.abort())
     page.goto(site_url + with_worker(trip(TORONTO, MONTREAL)))
-    expect(page.locator("#reports-note")).to_have_text("Couldn't get reports from the 511 services. Road reports cover only Québec and British Columbia so far.")
+    expect(page.locator("#reports-note")).to_have_text("Couldn't get reports from the 511 services.")
     expect(page.locator("#headline")).to_have_text("Light snow the whole way")
 
 
 def test_asks_the_live_worker_by_default(page: Page, site_url, requests):
     asked = fake(page, "roads.michaelwarkentin.com", lambda url: worker_reply(covered=[ONTARIO]))
     page.goto(site_url + trip(TORONTO, MONTREAL))
-    expect(page.locator("#reports-note")).to_have_text("Road reports cover only Québec, British Columbia and Ontario so far. Those for Ontario come from Ontario 511.")
+    expect(page.locator("#coverage")).to_have_text("Road reports cover only Québec, British Columbia and Ontario so far. Those for Ontario come from Ontario 511.")
     assert asked == ["https://roads.michaelwarkentin.com/reports?bbox=-79.449,43.656,-73.538,45.559"]
     assert "roads.test" not in requests
 
@@ -801,12 +803,12 @@ def test_saves_a_trip_and_opens_it_again(page: Page, site_url, requests, actions
 
     # Another trip altogether, then back to the saved one.
     reopen(page, site_url + trip(SAINT_HYACINTHE, SAINT_JOHN))
-    expect(page.locator("#facts")).to_contain_text("270 km, 3 h.")
+    expect(page.locator("#facts")).to_contain_text("270 km, 3 h Temperature")
     expect(page.locator("#save")).to_have_text("Save this trip")
     expect(page.locator(SAVED)).to_have_attribute("aria-current", "false")
     page.click(SAVED)
     expect(page.locator("#facts")).to_contain_text("Leave Wed, Dec 23 at 9:00 AM")
-    expect(page.locator("#facts")).to_contain_text("540 km, 9 h of driving, 10 h with 1 stop.")
+    expect(page.locator("#facts")).to_contain_text("540 km, 9 h With 1 stop 10 h")
     expect(page.locator("#stop-1")).to_have_value("Kingston")
     expect(page.locator("#save")).to_have_text("Saved")
     assert "saved-trip-opened" in actions()
@@ -874,8 +876,8 @@ def test_a_trip_past_the_forecast_shows_the_drive_alone(page: Page, site_url, re
     page.goto(site_url + leaving(trip(TORONTO, MONTREAL, breaks="90,30"), "2027-01-18T14:00:00Z"))
     expect(page.locator("#headline")).to_have_text("Too far ahead for a forecast")
     expect(page.locator("#facts")).to_have_text(
-        "Leave Mon, Jan 18 at 9:00 AM and arrive at 12:30 PM. 270 km, 3 h of driving, 3 h 30 min with 1 break. "
-        "The forecast should reach this drive around Sun, Jan 3."
+        "Leave Mon, Jan 18 at 9:00 AM Arrive 12:30 PM Driving 270 km, 3 h With 1 break 3 h 30 min "
+        "Forecast Due around Sun, Jan 3"
     )
     expect(page.locator("#itinerary li").first).to_have_text(re.compile(r"\s*9:00 AM\s*Toronto\s*"))
     expect(page.locator("#itinerary li.pause")).to_have_count(1)
@@ -1248,7 +1250,7 @@ def test_shows_what_is_left_from_where_you_are(page: Page, site_url, requests, a
     urls = []
     page.on("request", lambda request: urls.append(request.url))
     set_out(page, site_url + trip(TORONTO, MONTREAL))
-    expect(page.locator("#facts")).to_have_text("Arrive at 12:00 PM. 270 km and 3 h to go. −4° along the way.")
+    expect(page.locator("#facts")).to_have_text("Arrive 12:00 PM To go 270 km, 3 h Temperature −4°")
     expect(page.locator("#headline")).to_have_text("Light snow the rest of the way")
     for hidden in ("#compare", "#better", "#saving", "#routes"):
         expect(page.locator(hidden)).to_be_hidden()
@@ -1258,7 +1260,7 @@ def test_shows_what_is_left_from_where_you_are(page: Page, site_url, requests, a
     # A third of the way after an hour and a half: half an hour behind.
     place = between(TORONTO, MONTREAL, 1 / 3)
     update_at(page, place, "2026-12-20T15:30:00Z")
-    expect(page.locator("#facts")).to_contain_text("Arrive at 12:30 PM. 180 km and 2 h to go.")
+    expect(page.locator("#facts")).to_contain_text("Arrive 12:30 PM To go 180 km, 2 h")
     expect(page.locator(ROAD_NOTE)).to_contain_text("You left Sun, Dec 20 at 9:00 AM. Going by where you were at 10:30 AM.")
     first, second = page.locator("#itinerary li").nth(0), page.locator("#itinerary li").nth(1)
     expect(first).to_contain_text("You, near ")
@@ -1366,12 +1368,12 @@ def test_a_bare_address_goes_back_to_the_trip_under_way(page: Page, site_url, re
     set_out(page, site_url + trip(TORONTO, MONTREAL, units="imperial"))
     be_at(page, between(TORONTO, MONTREAL, 0.5), "2026-12-20T15:30:00Z")
     reopen(page, f"{site_url}/road-trip-weather")
-    expect(page.locator("#facts")).to_contain_text("Arrive at 12:00 PM. 84 mi and 1 h 30 min to go.")
+    expect(page.locator("#facts")).to_contain_text("Arrive 12:00 PM To go 84 mi, 1 h 30 min")
     expect(page.locator("label[for=depart]")).to_have_text("Left at")
     expect(page.locator("#depart")).to_have_value("2026-12-20T09:00")
     expect(page.locator(SAVED)).to_contain_text("On the road since Sun, Dec 20 at 9:00 AM")
     page.reload()
-    expect(page.locator("#facts")).to_contain_text("Arrive at 12:00 PM. 84 mi")
+    expect(page.locator("#facts")).to_contain_text("Arrive 12:00 PM To go 84 mi")
 
     # A day later it's long over.
     page.clock.set_fixed_time("2026-12-21T15:30:00Z")
@@ -1387,7 +1389,7 @@ def test_goes_by_the_clock_without_a_location(page: Page, site_url, requests):
     expect(page.locator(ROAD_NOTE)).to_contain_text("Going by the clock since then. Location is blocked for this page.")
     page.clock.set_fixed_time("2026-12-20T16:00:00Z")
     page.click("#refresh")
-    expect(page.locator("#facts")).to_contain_text("Arrive at 12:00 PM. 90 km and 1 h to go.")
+    expect(page.locator("#facts")).to_contain_text("Arrive 12:00 PM To go 90 km, 1 h")
     page.clock.set_fixed_time("2026-12-20T18:00:00Z")
     page.click("#refresh")
     expect(page.locator("#headline")).to_have_text("You should be in Montréal by now")
@@ -1396,48 +1398,48 @@ def test_goes_by_the_clock_without_a_location(page: Page, site_url, requests):
 def test_time_spent_at_a_stop_is_not_counted_twice(page: Page, site_url, requests):
     # Three hours to Kingston, an hour there, three more: 4 PM.
     set_out(page, site_url + trip(TORONTO, KINGSTON, MONTREAL), between(TORONTO, KINGSTON, 0))
-    expect(page.locator("#facts")).to_contain_text("Arrive at 4:00 PM.")
+    expect(page.locator("#facts")).to_contain_text("Arrive 4:00 PM")
     kingston = between(KINGSTON, MONTREAL, 0)
     for when in ("17:00", "17:40", "18:00"):  # there from noon to one
         update_at(page, kingston, f"2026-12-20T{when}:00Z")
-        expect(page.locator("#facts")).to_contain_text("Arrive at 4:00 PM.")
+        expect(page.locator("#facts")).to_contain_text("Arrive 4:00 PM")
     update_at(page, kingston, "2026-12-20T18:30:00Z")  # half an hour too long
-    expect(page.locator("#facts")).to_contain_text("Arrive at 4:30 PM.")
+    expect(page.locator("#facts")).to_contain_text("Arrive 4:30 PM")
     update_at(page, between(KINGSTON, MONTREAL, 0.5), "2026-12-20T20:00:00Z")
-    expect(page.locator("#facts")).to_contain_text("Arrive at 4:30 PM. 135 km and 1 h 30 min to go.")
+    expect(page.locator("#facts")).to_contain_text("Arrive 4:30 PM To go 135 km, 1 h 30 min")
 
 
 def test_a_break_taken_early_or_skipped(page: Page, site_url, requests):
     # A half-hour break at 10:30.
     set_out(page, site_url + trip(TORONTO, MONTREAL, breaks="90,30"))
-    expect(page.locator("#facts")).to_contain_text("Arrive at 12:30 PM.")
+    expect(page.locator("#facts")).to_contain_text("Arrive 12:30 PM")
     update_at(page, between(TORONTO, MONTREAL, 80 / 180), "2026-12-20T15:50:00Z")  # stopped at 10:20, off again
-    expect(page.locator("#facts")).to_contain_text("Arrive at 12:30 PM.")
+    expect(page.locator("#facts")).to_contain_text("Arrive 12:30 PM")
     update_at(page, between(TORONTO, MONTREAL, 150 / 180), "2026-12-20T16:30:00Z")  # it was shorter than that
-    expect(page.locator("#facts")).to_contain_text("Arrive at 12:00 PM.")
+    expect(page.locator("#facts")).to_contain_text("Arrive 12:00 PM")
 
 
 def test_tells_the_way_there_from_the_way_back(page: Page, site_url, requests):
     set_out(page, site_url + trip(TORONTO, MONTREAL.replace(",0,", ",60,"), TORONTO))
     place = between(TORONTO, MONTREAL, 1 / 3)
     update_at(page, place, "2026-12-20T15:00:00Z")
-    expect(page.locator("#facts")).to_contain_text("Arrive at 4:00 PM. 450 km and 6 h to go.")
+    expect(page.locator("#facts")).to_contain_text("Arrive 4:00 PM To go 450 km, 6 h")
     update_at(page, place, "2026-12-20T20:00:00Z")
-    expect(page.locator("#facts")).to_contain_text("Arrive at 4:00 PM. 90 km and 1 h to go.")
+    expect(page.locator("#facts")).to_contain_text("Arrive 4:00 PM To go 90 km, 1 h")
 
 
 def test_off_the_route_it_goes_by_the_clock(page: Page, site_url, requests):
     set_out(page, site_url + trip(TORONTO, MONTREAL))
     update_at(page, (46.4, -75.0), "2026-12-20T16:00:00Z")
     expect(page.locator(ROAD_NOTE)).to_contain_text(re.compile(r"At 11:00 AM you were about \d+ km from this route, so this goes by the clock"))
-    expect(page.locator("#facts")).to_contain_text("Arrive at 12:00 PM. 90 km and 1 h to go.")
+    expect(page.locator("#facts")).to_contain_text("Arrive 12:00 PM To go 90 km, 1 h")
 
 
 def test_keeps_the_old_forecast_when_there_is_no_signal(page: Page, site_url, requests):
     set_out(page, site_url + trip(TORONTO, MONTREAL))
     page.route("https://api.open-meteo.com/**", lambda route: route.abort())
     update_at(page, between(TORONTO, MONTREAL, 0.5), "2026-12-20T15:30:00Z")
-    expect(page.locator("#facts")).to_contain_text("Arrive at 12:00 PM. 135 km and 1 h 30 min to go.")
+    expect(page.locator("#facts")).to_contain_text("Arrive 12:00 PM To go 135 km, 1 h 30 min")
     expect(page.locator(ROAD_NOTE)).to_contain_text("Couldn't get a newer forecast, so this one is from 9:00 AM.")
     page.unroute("https://api.open-meteo.com/**")
     update_at(page, between(TORONTO, MONTREAL, 0.6), "2026-12-20T15:50:00Z")
@@ -1468,12 +1470,12 @@ def test_leaving_on_time_but_saying_so_late(page: Page, site_url, requests):
     page.reload()
     page.click("#leave")
     expect(page.locator(ROAD_NOTE)).to_contain_text("You left Sun, Dec 20 at 10:00 AM. Going by where you were at 11:00 AM.")
-    expect(page.locator("#facts")).to_contain_text("Arrive at 1:00 PM.")
+    expect(page.locator("#facts")).to_contain_text("Arrive 1:00 PM")
 
     page.fill("#depart", "2026-12-20T10:30")
     page.press("#depart", "Tab")
     expect(page.locator(ROAD_NOTE)).to_contain_text("You left Sun, Dec 20 at 10:30 AM.")
-    expect(page.locator("#facts")).to_contain_text("Arrive at 1:00 PM.")  # it's where you are that counts
+    expect(page.locator("#facts")).to_contain_text("Arrive 1:00 PM")  # it's where you are that counts
     page.fill("#depart", "2026-12-20T18:00")
     page.press("#depart", "Tab")
     expect(page.locator("#status")).to_contain_text("You've already left.")
@@ -1494,7 +1496,7 @@ def test_looking_at_another_trip_on_the_way(page: Page, site_url, requests):
     expect(page.locator("#facts")).to_contain_text("Leave Wed, Dec 23")
     expect(page.locator("#driving")).to_be_hidden()
     page.locator(SAVED, has_text="On the road since").click()
-    expect(page.locator("#facts")).to_contain_text("Arrive at 12:00 PM.")
+    expect(page.locator("#facts")).to_contain_text("Arrive 12:00 PM")
     expect(page.locator("#driving")).to_be_visible()
 
     page.get_by_role("button", name="Remove Toronto to Montréal").click()
@@ -1515,7 +1517,7 @@ def test_planning_the_next_leg_on_the_way(page: Page, site_url, requests):
     page.click("#save")
 
     page.locator(SAVED, has_text="On the road since").click()  # the drive is still under way
-    expect(page.locator("#facts")).to_contain_text("Arrive at 12:00 PM.")
+    expect(page.locator("#facts")).to_contain_text("Arrive 12:00 PM")
     expect(page.locator("#driving")).to_be_visible()
     expect(page.locator(SAVED)).to_have_count(2)
 
@@ -1523,7 +1525,7 @@ def test_planning_the_next_leg_on_the_way(page: Page, site_url, requests):
 def test_changing_the_stops_on_the_way(page: Page, site_url, requests):
     set_out(page, site_url + trip(TORONTO, KINGSTON, MONTREAL), between(TORONTO, KINGSTON, 0))
     page.locator("#stops [data-remove]").click()  # straight there after all
-    expect(page.locator("#facts")).to_contain_text("Arrive at 12:00 PM. 270 km")
+    expect(page.locator("#facts")).to_contain_text("Arrive 12:00 PM To go 270 km")
     expect(page.locator("#driving")).to_be_visible()
     page.click("#reverse")  # another start is another trip
     expect(page.locator("#driving")).to_be_hidden()
