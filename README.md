@@ -24,6 +24,10 @@ them. The code lives in
 
 - [Road trip weather](https://tools.michaelwarkentin.com/road-trip-weather): see the forecast along a driving route for the time you'll reach each place, compare departure times, save trips for later, and see what's left of one on the way
 
+## Tests
+
+- [Passkey test](https://tools.michaelwarkentin.com/passkey-test): try creating a passkey and signing in with it, in the browser and from the Home Screen
+
 ## macOS
 
 - [clipfix](https://github.com/mwarkentin/tools/blob/main/macos/clipfix.swift): background helper that adds a PNG to the clipboard when an app copies an image as TIFF only (Monosnap does), so pastes arrive as `.png` instead of a large `.tiff`. Install with `curl -fsSL https://tools.michaelwarkentin.com/macos/install-clipfix.sh | bash`

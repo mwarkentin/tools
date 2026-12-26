@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="description" content="Try creating a passkey and signing in with it, in the browser and from the Home Screen.">
+<title>Passkey test</title>
+<style>
+  :root { color-scheme: light dark; --bg: #ffffff; --fg: #161714; --muted: #565a55; --border: #d9dbd3; --soft: #eceee8; --good: #0e7a66; --bad: #b3261e; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #1b1d1c; --fg: #f1f0e8; --muted: #b0b3ab; --border: #3a3e3a; --soft: #2f3231; --good: #79c9b7; --bad: #ff8a80; }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 36rem; margin: 0 auto; padding: 1.2rem 16px 2rem; }
+  h1 { margin: 0 0 4px; font-size: 1.6rem; }
+  h2 { margin: 1.6rem 0 6px; font-size: 1.1rem; }
+  p, ol { margin: 0; }
+  ol { padding-left: 1.3rem; }
+  li + li { margin-top: 6px; }
+  .note { color: var(--muted); font-size: 0.95rem; }
+  .buttons { display: grid; gap: 8px; margin-top: 16px; }
+  button { min-height: 48px; padding: 8px 14px; border: 0; border-radius: 6px; background: var(--soft); color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+  button:disabled { opacity: 0.5; }
+  #sign-in { background: var(--fg); color: var(--bg); }
+  #results { list-style: none; padding: 0; }
+  #results li { padding: 10px 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+  #results b { display: block; color: var(--good); }
+  #results .failed b { color: var(--bad); }
+  :focus-visible { outline: 3px solid #4a90e2; outline-offset: 2px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Passkey test</h1>
+  <p id="where"></p>
+
+  <div class="buttons">
+    <button type="button" id="create">1. Create a passkey</button>
+    <button type="button" id="sign-in">2. Sign in</button>
+    <button type="button" id="key">3. Check for an encryption key</button>
+  </div>
+  <p id="status" class="note" role="status"></p>
+
+  <h2>What to try</h2>
+  <ol>
+    <li>Here in Safari, create a passkey, then sign in three times.</li>
+    <li>Add this page to your Home Screen (Share, then Add to Home Screen) and open it from there.</li>
+    <li>There, just sign in three times. Don't create another.</li>
+    <li>Check for an encryption key in both. The key's name should be the same.</li>
+    <li>Copy the results in both places, and paste them into the chat.</li>
+  </ol>
+  <p class="note" style="margin-top: 8px">Watch for Face ID asking twice, or a prompt that never closes. Nothing here is sent anywhere. When you're done, delete the passkeys named “Road trip test” in the Passwords app.</p>
+
+  <h2>Results</h2>
+  <p id="none" class="note">Nothing yet.</p>
+  <ul id="results" aria-live="polite"></ul>
+  <div class="buttons" id="after" hidden>
+    <button type="button" id="copy">Copy results</button>
+    <button type="button" id="clear">Clear results</button>
+  </div>
+</main>
+
+<script type="module">
+// A throwaway check, for a pull request's preview only: do passkeys work well
+// enough on a phone, in the browser and from the Home Screen, to sign in with?
+// There's no server, so a sign-in is checked here against the public key, if
+// it's the same browser that made the passkey.
+
+const $ = (id) => document.getElementById(id);
+const STORAGE_KEY = 'passkey-test';
+const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+
+// The parent of this page's address, as the real thing would use, so that one
+// passkey works on every site below it.
+const { hostname } = location;
+const site = hostname.split('.').slice(hostname.endsWith('.workers.dev') ? -3 : -2).join('.');
+const home = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+const where = home ? 'Home Screen' : 'Browser';
+
+const random = (length) => crypto.getRandomValues(new Uint8Array(length));
+const toBase64 = (buffer) => btoa(String.fromCharCode(...new Uint8Array(buffer)));
+const fromBase64 = (text) => Uint8Array.from(atob(text), (character) => character.charCodeAt(0));
+
+let saved = { results: [], keys: {} }; // keys: each passkey made here, with its public key
+try {
+  saved = { ...saved, ...JSON.parse(localStorage.getItem(STORAGE_KEY)) };
+} catch {
+  // It starts again each time, then.
+}
+
+function save() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
+  } catch {
+    // The results are still on the page.
+  }
+}
+
+function draw() {
+  $('none').hidden = saved.results.length > 0;
+  $('after').hidden = !saved.results.length;
+  $('results').replaceChildren(...saved.results.map(({ ok, title, detail }) => {
+    const item = document.createElement('li');
+    item.className = ok ? '' : 'failed';
+    const heading = document.createElement('b');
+    heading.textContent = `${ok ? '✓' : '✗'} ${title}`;
+    item.append(heading, detail);
+    return item;
+  }));
+}
+
+// An ES256 signature comes as two numbers in DER; Web Crypto wants them bare, 32 bytes each.
+function bareSignature(der) {
+  const bytes = new Uint8Array(der);
+  const number = (at) => bytes.slice(at + 2, at + 2 + bytes[at + 1]);
+  const [r, s] = [number(2), number(4 + bytes[3])];
+  const bare = new Uint8Array(64);
+  [r, s].forEach((value, i) => {
+    const digits = value.slice(-32);
+    bare.set(digits, 32 * (i + 1) - digits.length);
+  });
+  return bare;
+}
+
+async function signatureIsGood({ response }, publicKey) {
+  const key = await crypto.subtle.importKey('spki', fromBase64(publicKey), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', response.clientDataJSON));
+  const signed = new Uint8Array([...new Uint8Array(response.authenticatorData), ...hash]);
+  return crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, bareSignature(response.signature), signed);
+}
+
+async function create() {
+  const account = [...random(4)].map((byte) => LETTERS[byte % LETTERS.length]).join('');
+  const name = `Road trip test ${account}`;
+  const credential = await navigator.credentials.create({
+    publicKey: {
+      rp: { id: site, name: 'Passkey test' },
+      user: { id: new TextEncoder().encode(account), name, displayName: name },
+      challenge: random(32),
+      pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+      authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
+      extensions: { prf: {} },
+    },
+  });
+  saved.keys[credential.id] = toBase64(credential.response.getPublicKey());
+  return `Account ${account}.`;
+}
+
+const ask = (extensions) => navigator.credentials.get({
+  publicKey: { rpId: site, challenge: random(32), userVerification: 'required', ...(extensions && { extensions }) },
+});
+const accountOf = ({ response }) => new TextDecoder().decode(response.userHandle);
+
+async function signIn() {
+  const credential = await ask();
+  const publicKey = saved.keys[credential.id];
+  if (publicKey && !(await signatureIsGood(credential, publicKey))) throw new Error("The signature doesn't match the passkey.");
+  return `Account ${accountOf(credential)}. ${publicKey ? 'Its signature is right.' : 'Made somewhere else, so only its name can be checked here.'}`;
+}
+
+// The PRF extension: the same secret each time from the same passkey, which could encrypt trips.
+async function encryptionKey() {
+  const credential = await ask({ prf: { eval: { first: new TextEncoder().encode('road trip test') } } });
+  const secret = credential.getClientExtensionResults().prf?.results?.first;
+  if (!secret) throw new Error("This device can't make a key from a passkey.");
+  const [a, b] = new Uint8Array(await crypto.subtle.digest('SHA-256', secret));
+  return `Account ${accountOf(credential)}. Key ${[a, b].map((byte) => byte.toString(16).padStart(2, '0')).join('')}.`;
+}
+
+async function attempt(title, action) {
+  const buttons = ['create', 'sign-in', 'key'].map($);
+  for (const button of buttons) button.disabled = true;
+  $('status').textContent = 'Waiting for your device…';
+  const started = performance.now();
+  let ok = true;
+  let outcome;
+  try {
+    outcome = await action();
+  } catch (error) {
+    ok = false;
+    outcome = `${error.name}: ${error.message}`;
+  }
+  const seconds = ((performance.now() - started) / 1000).toFixed(1);
+  const time = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+  saved.results.unshift({ ok, title: `${title}: ${ok ? 'worked' : 'failed'}`, detail: `${outcome} ${where}, ${time}, took ${seconds} s.` });
+  save();
+  draw();
+  $('status').textContent = '';
+  for (const button of buttons) button.disabled = false;
+}
+
+$('create').addEventListener('click', () => attempt('Create', create));
+$('sign-in').addEventListener('click', () => attempt('Sign in', signIn));
+$('key').addEventListener('click', () => attempt('Encryption key', encryptionKey));
+$('clear').addEventListener('click', () => {
+  saved.results = []; // but not the public keys, which later sign-ins are checked against
+  save();
+  draw();
+});
+$('copy').addEventListener('click', async () => {
+  const lines = saved.results.map(({ title, detail }) => `${title}. ${detail}`);
+  try {
+    await navigator.clipboard.writeText([`Passkey test on ${site}`, navigator.userAgent, ...lines].join('\n'));
+    $('copy').textContent = 'Copied';
+  } catch {
+    $('copy').textContent = 'Copy failed';
+  }
+  setTimeout(() => { $('copy').textContent = 'Copy results'; }, 1500);
+});
+
+const opened = home ? 'Opened from the Home Screen.' : 'Opened in a browser.';
+$('where').textContent = window.PublicKeyCredential ? opened : `${opened} Passkeys aren't available here.`;
+draw();
+</script>
+</body>
+</html>
