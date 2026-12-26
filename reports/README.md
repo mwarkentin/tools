@@ -74,7 +74,7 @@ things this needs:
 - **Serving a public page through a server.** The Worker uses one key to
   serve everyone, from a copy it refreshes every five minutes. If a site's
   terms forbid that, don't set its key.
-- **Credit.** The page names and links each site it shows reports from
+- **Credit.** The page's Help names and links each site it shows reports from
   ("Those for Ontario come from Ontario 511."). If a site asks for other
   wording, change its `name` in `SITES`.
 

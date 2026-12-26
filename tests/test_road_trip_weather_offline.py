@@ -85,7 +85,7 @@ def keep(page: Page, url: str) -> None:
     expect(page.locator("#headline")).not_to_be_empty()
     page.evaluate("navigator.serviceWorker.ready.then(() => {})")
     eventually(page, f"async () => (await ({KEPT_JS})()).length === 4")
-    expect(page.locator("#reports-note")).to_contain_text("Road reports cover")
+    expect(page.locator("#reports-note")).to_be_empty()  # it's done checking
     page.wait_for_load_state("networkidle")
 
 
@@ -106,7 +106,7 @@ def test_opens_with_no_signal(page: Page, site_url, signal):
     page.on("pageerror", lambda error: failures.append(str(error)))
     reopen(page, site_url + PATH)
 
-    expect(page.locator("#facts")).to_contain_text("Leave Mon, Dec 21 at 9:00 AM and arrive at 4:00 PM. 540 km")
+    expect(page.locator("#facts")).to_contain_text("Leave Mon, Dec 21 at 9:00 AM Arrive 4:00 PM Driving 540 km")
     expect(page.locator("#problem-text")).to_contain_text("This forecast is out of date Couldn't get a newer forecast, so this one is from 9:00 AM.")
     expect(page.locator("#reports-note")).to_contain_text("Road reports are from 9:00 AM.")
     expect(page.locator("#check")).to_be_enabled()
@@ -129,7 +129,7 @@ def test_follows_a_drive_with_no_signal(page: Page, site_url, signal):
     page.context.set_geolocation({"latitude": between(TORONTO, MONTREAL, 0.5)[0], "longitude": between(TORONTO, MONTREAL, 0.5)[1]})
     page.context.clock.set_fixed_time("2026-12-20T16:00:00Z")
     reopen(page, site_url + PATH)
-    expect(page.locator("#facts")).to_contain_text("Arrive at 12:30 PM. 135 km and 1 h 30 min to go.")
+    expect(page.locator("#facts")).to_contain_text("Arrive 12:30 PM To go 135 km, 1 h 30 min")
     expect(page.locator("#progress")).to_contain_text("Couldn't get a newer forecast, so this one is from 9:00 AM.")
     expect(page.locator("#problem")).to_contain_text("This forecast is out of date")
 
@@ -221,7 +221,7 @@ def test_a_kept_trip_shows_before_the_latest_arrives(page: Page, site_url, signa
     page.context.route("https://api.open-meteo.com/**", lambda route: held.append(route))
     routed = sum("osrm" in url for url in signal.asked)
     page.reload()
-    expect(page.locator("#facts")).to_contain_text("270 km, 3 h.")
+    expect(page.locator("#facts")).to_contain_text("270 km, 3 h Temperature")
     expect(page.locator("#status")).to_have_text("Getting the forecast…")
     held[0].fulfill(json=forecast_reply(held[0].request.url), headers=CORS)
     expect(page.locator("#status")).to_be_empty()
@@ -260,13 +260,13 @@ def test_keeps_ten_trips_and_forgets_a_removed_one(page: Page, site_url, signal)
         page.context.clock.set_fixed_time(f"2026-12-20T14:{i + 10}:00Z")
         reopen(page, site_url + trip(f"44.{i}000,-76.4810,America/Toronto,0,Place {i}", MONTREAL))
         eventually(page, f"async () => (await ({KEPT_TRIPS_JS})()).some((places) => places.startsWith('44.{i}000'))")
-        expect(page.locator("#reports-note")).to_contain_text("Road reports cover")
+        expect(page.locator("#reports-note")).to_be_empty()  # it's done checking
     eventually(page, f"async () => (await ({KEPT_TRIPS_JS})()).length === 10")
     assert not any(places.startswith("43.7064") for places in page.evaluate(KEPT_TRIPS_JS))
 
     page.locator(SAVED).click()
     eventually(page, f"async () => (await ({KEPT_TRIPS_JS})()).some((places) => places.startsWith('43.7064'))")
-    expect(page.locator("#reports-note")).to_contain_text("Road reports cover")
+    expect(page.locator("#reports-note")).to_be_empty()  # it's done checking
     page.wait_for_load_state("networkidle")
     page.get_by_role("button", name="Remove Toronto to Montréal").click()
     eventually(page, f"async () => !(await ({KEPT_TRIPS_JS})()).some((places) => places.startsWith('43.7064'))")
