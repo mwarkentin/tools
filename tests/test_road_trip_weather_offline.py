@@ -107,7 +107,7 @@ def test_opens_with_no_signal(page: Page, site_url, signal):
     reopen(page, site_url + PATH)
 
     expect(page.locator("#facts")).to_contain_text("Leave Mon, Dec 21 at 9:00 AM and arrive at 4:00 PM. 540 km")
-    expect(page.locator("#status")).to_have_text("Couldn't get a newer forecast, so this one is from 9:00 AM.")
+    expect(page.locator("#problem-text")).to_contain_text("This forecast is out of date Couldn't get a newer forecast, so this one is from 9:00 AM.")
     expect(page.locator("#reports-note")).to_contain_text("Road reports are from 9:00 AM.")
     expect(page.locator("#check")).to_be_enabled()
     expect(page.locator(SAVED)).to_contain_text("Kingston")
@@ -131,11 +131,13 @@ def test_follows_a_drive_with_no_signal(page: Page, site_url, signal):
     reopen(page, site_url + PATH)
     expect(page.locator("#facts")).to_contain_text("Arrive at 12:30 PM. 135 km and 1 h 30 min to go.")
     expect(page.locator("#progress")).to_contain_text("Couldn't get a newer forecast, so this one is from 9:00 AM.")
+    expect(page.locator("#problem")).to_contain_text("This forecast is out of date")
 
     signal.on = True
     page.evaluate("dispatchEvent(new Event('online'))")
     expect(page.locator("#progress")).to_contain_text("Forecast from 11:00 AM.")
     expect(page.locator("#progress")).not_to_contain_text("Couldn't")
+    expect(page.locator("#problem")).not_to_contain_text("forecast")
 
 
 def test_a_blank_map_when_none_was_kept(page: Page, site_url, signal):
@@ -247,7 +249,7 @@ def test_new_places_need_a_signal(page: Page, site_url, signal):
     keep(page, site_url + trip(TORONTO, MONTREAL))
     signal.on = False
     reopen(page, site_url + trip(SAINT_HYACINTHE, SAINT_JOHN))
-    expect(page.locator("#status")).to_contain_text("Couldn't reach the routing service.")
+    expect(page.locator("#problem")).to_contain_text("Couldn't find the route Couldn't reach the routing service.")
     expect(page.locator("#results")).to_be_hidden()
 
 

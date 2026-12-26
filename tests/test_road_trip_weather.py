@@ -300,8 +300,53 @@ def test_second_routing_server_is_used_when_the_first_fails(page: Page, site_url
 def test_says_when_a_service_cannot_be_reached(page: Page, site_url, requests):
     page.route("https://api.open-meteo.com/**", lambda route: route.abort())
     page.goto(site_url + trip(TORONTO, MONTREAL))
-    expect(page.locator("#status")).to_contain_text("Couldn't reach the weather service")
+    problem = page.locator("#problem")
+    expect(problem).to_contain_text("Couldn't get the weather Couldn't reach the weather service")
     expect(page.locator("#check")).to_be_enabled()
+    expect(page.locator("#status")).to_be_empty()
+
+    page.unroute("https://api.open-meteo.com/**")
+    page.get_by_role("button", name="Try again").click()
+    expect(page.locator("#headline")).to_have_text("Light snow the whole way")
+    expect(problem).not_to_contain_text("weather")
+
+
+def test_an_old_forecast_says_so_wherever_you_are_on_the_page(page: Page, site_url, requests):
+    page.set_viewport_size({"width": 375, "height": 740})
+    page.goto(site_url + trip(TORONTO, MONTREAL))
+    expect(page.locator("#headline")).to_be_visible()
+    page.route("https://api.open-meteo.com/**", lambda route: route.abort())
+    page.clock.set_fixed_time("2026-12-20T14:45:00Z")
+    page.click("#check")
+    problem = page.locator("#problem")
+    expect(problem).to_contain_text("This forecast is out of date Couldn't get a newer forecast, so this one is from 9:00 AM.")
+    page.locator("#itinerary li").last.scroll_into_view_if_needed()
+    assert page.evaluate("scrollY") > 500
+    assert page.evaluate("document.querySelector('#problem').getBoundingClientRect().top") == 0
+    assert page.evaluate("document.documentElement.scrollWidth") <= 375
+
+    # Its buttons are in its top right corner, big enough for a finger.
+    again, close = (page.get_by_role("button", name=name).bounding_box() for name in ("Try again", "Hide this message"))
+    assert again["x"] + again["width"] <= close["x"] and 360 <= close["x"] + close["width"] <= 375
+    assert again["y"] == close["y"] and 0 <= close["y"] <= 10
+    assert min(again["width"], again["height"], close["width"], close["height"]) >= 44
+
+    # Once closed, it's back only for something else, or after trying again.
+    page.get_by_role("button", name="Hide this message").click()
+    expect(problem).to_be_hidden()
+    page.select_option("#units", "imperial")
+    expect(problem).to_be_hidden()
+    page.unroute("https://api.open-meteo.com/**")
+    page.click("#check")
+    expect(page.locator("#check")).to_be_enabled()
+    assert "out of date" not in problem.text_content()
+
+
+def test_says_when_the_map_cannot_be_loaded(page: Page, site_url, requests):
+    page.goto(site_url + trip(TORONTO, MONTREAL))
+    expect(page.locator("#problem")).to_have_text(re.compile("Couldn't load the map The rest of the page still works."))
+    expect(page.locator("#headline")).to_have_text("Light snow the whole way")
+    expect(page.locator("#map")).to_be_hidden()
 
 
 def test_retries_the_forecast_once(page: Page, site_url, requests):
@@ -716,8 +761,8 @@ def test_reports_which_kind_of_service_failed(page: Page, site_url, requests, ac
     expect(page.locator("#check")).to_be_enabled()
     if action == "place-search-failed":
         page.fill("#stop-1", "Saint John")
-        expect(page.locator("#status")).to_contain_text("place search service returned an error")
-    page.wait_for_function("document.querySelector('#status').textContent || !document.querySelector('#reports-note').textContent.startsWith('Checking')")
+        expect(page.locator("#problem")).to_contain_text("place search service returned an error")
+    page.wait_for_function("/get the weather|find the route/.test(document.querySelector('#problem').textContent) || !document.querySelector('#reports-note').textContent.startsWith('Checking')")
     seen = actions()
     assert action in seen
     assert ("trip-opened" in seen) == (action not in ("routing-failed", "forecast-failed"))
