@@ -139,6 +139,31 @@ def test_drives_highways_at_the_limit_and_towns_slower(page: Page, site_url, req
     expect(page.locator("#facts")).to_contain_text("arrive at 2:10 PM. 444 km, 5 h 10 min.")
 
 
+def test_compares_when_you_would_leave_and_arrive(page: Page, site_url, requests):
+    page.set_viewport_size({"width": 375, "height": 740})
+    page.goto(site_url + trip(TORONTO, MONTREAL))
+    chosen = page.locator("#grid .col[aria-pressed=true]")
+    expect(chosen).to_have_accessible_name("Leave Sun, Dec 20, 9 AM: Light snow, arriving 12:00 PM")
+    expect(chosen.locator(".hour").nth(0)).to_have_text("9a")
+    expect(chosen.locator(".hour").nth(1)).to_have_text("12:00p")
+    box = lambda selector: page.locator(selector).first.bounding_box()
+    leave, bar, arrive = (box(f"#grid .col[aria-pressed=true] {part}") for part in (".hour", "i", ".arrive"))
+    assert leave["y"] + leave["height"] <= bar["y"] and bar["y"] + bar["height"] <= arrive["y"]
+    assert abs(box("#arrive-label")["y"] - arrive["y"]) < 2  # beside the times it's for
+
+    # No two times touch, whichever column is chosen, even in a wide font.
+    page.add_style_tag(content="#grid .hour { font-family: 'DejaVu Sans', Verdana, sans-serif; letter-spacing: 0.05em }")
+    for i in range(6):
+        page.locator("#grid .col").nth(i).click()
+        spans = page.locator("#grid .arrive").evaluate_all("all => all.filter((e) => e.textContent).map((e) => e.getBoundingClientRect()).map(({ left, right }) => [left, right])")
+        assert all(right + 3 <= left for (_, right), (left, _) in zip(spans, spans[1:]))
+
+    # Over a day's drive, an hour wouldn't say which day.
+    reopen(page, site_url + trip(TORONTO, KINGSTON.replace(",60,", ",720,"), MONTREAL, TORONTO))
+    expect(page.locator("#facts")).to_contain_text("21 h including stops")
+    expect(page.locator("#arrive-label")).to_be_hidden()
+
+
 def test_a_trip_kept_with_the_routers_own_times_is_looked_up_again(page: Page, site_url, requests):
     page.goto(site_url + trip(TORONTO, MONTREAL))
     expect(page.locator("#facts")).to_contain_text("270 km, 3 h.")
