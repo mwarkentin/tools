@@ -160,7 +160,7 @@ def test_compares_when_you_would_leave_and_arrive(page: Page, site_url, requests
 
     # Over a day's drive, an hour wouldn't say which day.
     reopen(page, site_url + trip(TORONTO, KINGSTON.replace(",60,", ",720,"), MONTREAL, TORONTO))
-    expect(page.locator("#facts")).to_contain_text("21 h including stops")
+    expect(page.locator("#facts")).to_contain_text("9 h of driving, 21 h with 1 stop.")
     expect(page.locator("#arrive-label")).to_be_hidden()
 
 
@@ -281,7 +281,7 @@ def test_link_restores_stops_breaks_pace_and_units(page: Page, site_url, request
     page.goto(site_url + trip(TORONTO, KINGSTON, MONTREAL, units="imperial", pace="1.5"))
 
     # Six hours of driving, half as long again, plus an hour in Kingston.
-    expect(page.locator("#facts")).to_contain_text("arrive at 7:00 PM. 336 mi, 10 h including stops. 25° along")
+    expect(page.locator("#facts")).to_contain_text("arrive at 7:00 PM. 336 mi, 9 h of driving, 10 h with 1 stop. 25° along")
     kingston = page.locator("#itinerary li", has=page.locator(".major", has_text="Kingston"))
     expect(kingston).to_contain_text("1:30 PM")
     expect(page.locator("#itinerary li", has=page.locator(".major", has_text="Kingston")).locator("+ li")).to_contain_text(
@@ -489,7 +489,7 @@ def test_breaks_every_so_often_without_a_place(page: Page, site_url, requests):
     # Three hours of driving: a break after an hour and a half, none just before arriving.
     page.select_option("#break-every", "90")
     page.select_option("#break-length", "45")
-    expect(page.locator("#facts")).to_contain_text("arrive at 12:45 PM. 270 km, 3 h 45 min including breaks.")
+    expect(page.locator("#facts")).to_contain_text("arrive at 12:45 PM. 270 km, 3 h of driving, 3 h 45 min with 1 break.")
     stop = page.locator("#itinerary li.pause")
     expect(stop).to_have_count(1)
     expect(stop).to_have_text(re.compile(r"\s*10:30 AM\s*Break for 45 minBack on the road at 11:15 AM\s*"))
@@ -505,13 +505,13 @@ def test_breaks_every_so_often_without_a_place(page: Page, site_url, requests):
     page.reload()
     expect(page.locator("#break-every")).to_have_value("90")
     expect(page.locator("#break-length")).to_have_value("45")
-    expect(page.locator("#facts")).to_contain_text("3 h 45 min including breaks")
+    expect(page.locator("#facts")).to_contain_text("3 h 45 min with 1 break")
 
 
 def test_a_stop_with_a_break_restarts_the_count(page: Page, site_url, requests):
     # Three hours to Kingston, an hour there, three more: a break in each half, not two in a row.
     page.goto(site_url + trip(TORONTO, KINGSTON, MONTREAL, breaks="120,30"))
-    expect(page.locator("#facts")).to_contain_text("8 h including stops")
+    expect(page.locator("#facts")).to_contain_text("6 h of driving, 8 h with 1 stop and 2 breaks.")
     expect(page.locator("#itinerary li.pause", has_text="Break for 30 min")).to_have_count(2)
 
 
@@ -525,7 +525,7 @@ def test_breaks_default_to_half_an_hour_every_three_and_a_half(page: Page, site_
     old_link = "/road-trip-weather#" + urlencode([("s", TORONTO), ("s", KINGSTON), ("s", MONTREAL), ("pace", "1.5")])
     page.goto("about:blank")
     page.goto(site_url + old_link)
-    expect(page.locator("#facts")).to_contain_text("11 h including stops")
+    expect(page.locator("#facts")).to_contain_text("9 h of driving, 11 h with 1 stop and 2 breaks.")
     expect(page.locator("#itinerary li.pause", has_text="Break for 30 min")).to_have_count(2)
     assert "breaks=210%2C30" in page.url
 
@@ -806,7 +806,7 @@ def test_saves_a_trip_and_opens_it_again(page: Page, site_url, requests, actions
     expect(page.locator(SAVED)).to_have_attribute("aria-current", "false")
     page.click(SAVED)
     expect(page.locator("#facts")).to_contain_text("Leave Wed, Dec 23 at 9:00 AM")
-    expect(page.locator("#facts")).to_contain_text("540 km, 10 h including stops")
+    expect(page.locator("#facts")).to_contain_text("540 km, 9 h of driving, 10 h with 1 stop.")
     expect(page.locator("#stop-1")).to_have_value("Kingston")
     expect(page.locator("#save")).to_have_text("Saved")
     assert "saved-trip-opened" in actions()
@@ -874,7 +874,7 @@ def test_a_trip_past_the_forecast_shows_the_drive_alone(page: Page, site_url, re
     page.goto(site_url + leaving(trip(TORONTO, MONTREAL, breaks="90,30"), "2027-01-18T14:00:00Z"))
     expect(page.locator("#headline")).to_have_text("Too far ahead for a forecast")
     expect(page.locator("#facts")).to_have_text(
-        "Leave Mon, Jan 18 at 9:00 AM and arrive at 12:30 PM. 270 km, 3 h 30 min including breaks. "
+        "Leave Mon, Jan 18 at 9:00 AM and arrive at 12:30 PM. 270 km, 3 h of driving, 3 h 30 min with 1 break. "
         "The forecast should reach this drive around Sun, Jan 3."
     )
     expect(page.locator("#itinerary li").first).to_have_text(re.compile(r"\s*9:00 AM\s*Toronto\s*"))

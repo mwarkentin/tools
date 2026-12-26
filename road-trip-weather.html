@@ -1357,9 +1357,11 @@ function drawVerdict(plan) {
     drawDriving(plan, `${coldest === warmest ? coldest : `${coldest} to ${warmest}`} along the way`);
     return;
   }
+  const count = (number, one) => number && `${number} ${one}${number > 1 ? 's' : ''}`;
+  const rests = [count(stops.slice(1, -1).filter(({ rest }) => rest).length, 'stop'), count(timedBreaks().length, 'break')].filter(Boolean).join(' and ');
   $('facts').textContent = [
     `Leave ${day(first.at, first.zone)} at ${clock(first.at, first.zone)} and arrive ${arrivalDay}at ${clock(last.at, last.zone)}`,
-    `${distance(route.km)}, ${duration(tripSeconds())}${restBefore(stops.length - 2) ? ' including stops' : timedBreaks().length ? ' including breaks' : ''}`,
+    `${distance(route.km)}, ${duration(route.seconds * pace())}${rests ? ` of driving, ${duration(tripSeconds())} with ${rests}` : ''}`,
     plan.worst
       ? `${coldest === warmest ? coldest : `${coldest} to ${warmest}`} along the way`
       : `The forecast should reach this drive around ${forecastDay(last.at, first.zone)}`,
