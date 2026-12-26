@@ -26,6 +26,7 @@ export const CEREMONY = 5 * MINUTE;
 export const JOIN = 10 * MINUTE; // a code to add a phone
 export const KEPT = 365 * DAY; // a list nobody has opened for this long is deleted
 export const MOST_TRIPS = 300;
+export const MOST_ROWS = 3000; // with those removed
 const MOST_PASSKEYS = 20;
 const MOST_BODY = 512 * 1024;
 const NAME = 'Road trip weather';
@@ -209,11 +210,13 @@ const routes = {
     if (!Number.isSafeInteger(since) || since < 0 || !Array.isArray(trips) || trips.length > MOST_TRIPS || !trips.every((trip) => good(trip ?? {}))) {
       throw new Refused(400, 'expected since and trips');
     }
-    if (trips.some(({ box }) => box)) {
-      const { kept } = await db.prepare('SELECT COUNT(*) AS kept FROM trips WHERE account = ? AND box IS NOT NULL').bind(account).first();
-      const known = kept && (await db.prepare('SELECT id FROM trips WHERE account = ?').bind(account).all()).results.map(({ id }) => id);
-      const added = trips.filter(({ id, box }) => box && !(known || []).includes(id)).length;
-      if (kept + added > MOST_TRIPS) throw new Refused(409, `that's more than ${MOST_TRIPS} trips`);
+    if (trips.length) {
+      const { results: rows } = await db.prepare('SELECT id, box IS NOT NULL AS kept FROM trips WHERE account = ?').bind(account).all();
+      const known = new Map(rows.map(({ id, kept }) => [id, kept]));
+      for (const { id, box } of trips) known.set(id, box ? 1 : known.get(id) ?? 0);
+      const kept = [...known.values()].filter(Boolean).length;
+      // Those removed count too, if not as much, or they could fill the database.
+      if (kept > MOST_TRIPS || known.size > MOST_ROWS) throw new Refused(409, `that's more than ${MOST_TRIPS} trips`);
     }
     const results = await db.batch([
       ...(trips.length ? [['UPDATE accounts SET v = v + 1 WHERE id = ?', account]] : []),

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 
-import { CEREMONY, JOIN, KEPT, MOST_TRIPS, answer, tidy } from '../trips.js';
+import { CEREMONY, JOIN, KEPT, MOST_ROWS, MOST_TRIPS, answer, tidy } from '../trips.js';
 import { fakeD1 } from './d1.js';
 import { Phone } from './phone.js';
 
@@ -225,6 +225,12 @@ test('refuses what it should', async () => {
   assert.equal((await post('sync', { trips: many(0, MOST_TRIPS) }, { token })).status, 200);
   assert.equal((await post('sync', { trips: many(0, MOST_TRIPS) }, { token })).status, 200); // the same ones
   assert.equal((await post('sync', { trips: many(MOST_TRIPS, 1) }, { token })).status, 409);
+  for (let from = 0; from < MOST_ROWS - MOST_TRIPS; from += MOST_TRIPS) {
+    const removed = many(1000 + from, MOST_TRIPS).map((trip) => ({ ...trip, box: null }));
+    assert.equal((await post('sync', { trips: removed }, { token })).status, 200);
+  }
+  assert.equal((await post('sync', { trips: [{ id: 'one-more', at: 1, box: null }] }, { token })).status, 409);
+  assert.equal((await post('sync', { trips: [{ id: 't0', at: 2, box: null }] }, { token })).status, 200); // removing one still works
   assert.equal((await post('sync', `{"x":"${'x'.repeat(600000)}"}`, { token })).status, 413);
 
   const asked = [];
