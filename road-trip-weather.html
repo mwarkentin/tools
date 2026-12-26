@@ -93,13 +93,16 @@
 
   /* What's gone wrong, over the top of whatever's on screen */
   #problem { position: sticky; top: 0; z-index: 10; padding-block: 10px; background: #a81228; color: #fff; }
-  #problem .wrap { display: flex; align-items: center; gap: 4px; }
+  #problem .wrap { display: flex; align-items: flex-start; }
   #problem-text { flex: 1; font-size: 0.95rem; line-height: 1.35; }
   #problem-text p + p { margin-top: 6px; }
   #problem-text b { display: block; font-size: 1.05rem; }
-  #problem button { flex: none; height: 44px; padding: 0 12px; border: 2px solid currentColor; border-radius: 6px; background: none; font-weight: 600; }
-  #problem #dismiss { width: 44px; margin-right: -12px; padding: 0; border-color: transparent; font-size: 1.5rem; line-height: 1; }
-  #problem button:disabled { opacity: 0.6; }
+  #problem button { flex: none; display: grid; place-items: center; width: 44px; height: 44px; margin-block: -8px; padding: 0; border: 0; background: none; }
+  #problem .icon { width: 26px; height: 26px; stroke-width: 2.2; }
+  #dismiss { margin-right: -12px; }
+  #retry:disabled .icon { animation: turn 1s linear infinite; }
+  @keyframes turn { to { transform: rotate(1turn); } }
+  @media (prefers-reduced-motion: reduce) { #retry:disabled .icon { animation: none; opacity: 0.5; } }
   #problem :focus-visible { outline-color: #fff; }
 
   /* Trip form */
@@ -272,8 +275,8 @@
   <div id="problem" role="alert" hidden>
     <div class="wrap">
       <div id="problem-text"></div>
-      <button type="button" id="retry">Try again</button>
-      <button type="button" id="dismiss" aria-label="Hide this message">×</button>
+      <button type="button" id="retry" aria-label="Try again" title="Try again"><svg class="icon" aria-hidden="true"><use href="#again"/></svg></button>
+      <button type="button" id="dismiss" aria-label="Hide this message" title="Hide this message"><svg class="icon" aria-hidden="true"><use href="#close"/></svg></button>
     </div>
   </div>
 
@@ -289,6 +292,8 @@
   <symbol id="wind" viewBox="0 0 28 28"><path d="M3 11h14a3.5 3.5 0 1 0-3.3-4.700M3 15.500h19a3 3 0 1 1-2.8 4.100M3 20h9a2.5 2.5 0 1 1-2.3 3.5"/></symbol>
   <symbol id="swap" viewBox="0 0 28 28"><path d="M9 23V5M4 10l5-5 5 5M19 5v18M14 18l5 5 5-5"/></symbol>
   <symbol id="plus" viewBox="0 0 28 28"><path d="M14 5v18M5 14h18"/></symbol>
+  <symbol id="again" viewBox="0 0 28 28"><path d="M23 14a9 9 0 1 1-2.600-6.400L23 10M23 4.500V10h-5.500"/></symbol>
+  <symbol id="close" viewBox="0 0 28 28"><path d="M7 7l14 14M21 7L7 21"/></symbol>
   <symbol id="here" viewBox="0 0 28 28"><circle cx="14" cy="14" r="7"/><circle cx="14" cy="14" r="2" fill="currentColor"/><path d="M14 3v4M14 21v4M3 14h4M21 14h4"/></symbol>
   <symbol id="calendar" viewBox="0 0 28 28"><path d="M5 7h18v16H5ZM5 12h18M10 4v5M18 4v5"/></symbol>
   <symbol id="cup" viewBox="0 0 28 28"><path d="M5 11h14v5a6 6 0 0 1-6 6h-2a6 6 0 0 1-6-6ZM19 12.500h1.500a3 3 0 0 1 0 6H18M10 3.500c-1.200 1.500 1.200 2.500 0 4.500M14.500 3.500c-1.200 1.500 1.200 2.500 0 4.500M4 25h17"/></symbol>

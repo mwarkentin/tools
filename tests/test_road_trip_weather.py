@@ -325,6 +325,12 @@ def test_an_old_forecast_says_so_wherever_you_are_on_the_page(page: Page, site_u
     assert page.evaluate("document.querySelector('#problem').getBoundingClientRect().top") == 0
     assert page.evaluate("document.documentElement.scrollWidth") <= 375
 
+    # Its buttons are in its top right corner, big enough for a finger.
+    again, close = (page.get_by_role("button", name=name).bounding_box() for name in ("Try again", "Hide this message"))
+    assert again["x"] + again["width"] <= close["x"] and 360 <= close["x"] + close["width"] <= 375
+    assert again["y"] == close["y"] and 0 <= close["y"] <= 10
+    assert min(again["width"], again["height"], close["width"], close["height"]) >= 44
+
     # Once closed, it's back only for something else, or after trying again.
     page.get_by_role("button", name="Hide this message").click()
     expect(problem).to_be_hidden()
