@@ -1,0 +1,114 @@
+# accounts: one passkey account for tools and games
+
+Someone who creates an account has what they've saved on every phone they use,
+on [tools](https://tools.michaelwarkentin.com) and
+[games](https://games.michaelwarkentin.com) alike. An account is a passkey:
+there's no name, email or password. This Worker checks passkeys and keeps each
+site's saved items, which arrive encrypted.
+
+**Nothing uses it yet.** It takes over from the saved trips Worker (`trips/`),
+which Road trip weather uses until it's moved here; then games can join.
+
+It's to answer at `account.michaelwarkentin.com`, to our own pages only.
+`accounts.js` lists its requests, `keys.js` is how pages encrypt what they send,
+and `worker.js` is only the way in, since Cloudflare takes anything else a
+Worker's main file exports for a handler.
+
+## What it can and can't read
+
+Each account has one key, made on the phone that created it, and never sent. It
+opens nothing by itself: each site's own key is made from it, and items are
+sealed with that (AES-GCM) before they're sent. What the server holds of the
+keys is wrapped in ways it can't undo:
+
+| What | Wrapped by | Kept in | Used when |
+|---|---|---|---|
+| The account's key | A secret only that passkey can make (WebAuthn's PRF extension) | `passkeys.wrap` | Signing in |
+| The account's key | A secret from a long code, kept until it's replaced | `codes`, kind `recovery` | Every passkey and phone is lost |
+| One site's key | A secret from a short code, shown for ten minutes and used once | `codes`, kind `join` | Adding a phone to that site |
+
+A code never gets here either. The page stretches it (PBKDF2, 600,000 rounds)
+into a name to look it up by and the secret, and sends the name.
+
+So the database holds random ids, public keys, which site an item is for, when
+it changed and how many there are, but not what's in any. It can't bring back an
+account whose passkeys, phones and recovery code are all gone.
+
+## Keeping the sites apart
+
+Every tool can read every other tool's `localStorage`, and so can every game, so
+a mistake on one site mustn't give away the other's:
+
+- **Sessions are for one site.** The Worker goes by the page's origin (`SITES`),
+  not by anything the page says. A session made on games is refused from tools,
+  and reads, changes and forgets only games' items.
+- **A page keeps only its site's key,** never the account's. It has the account's
+  for as long as it takes to use a passkey or the recovery code, then lets it go.
+- **What reaches the whole account needs a passkey,** or the recovery code, used
+  in the last ten minutes: adding a passkey, making a recovery code, and
+  forgetting anything. Otherwise the answer is 428, and the page has them sign in
+  again. A phone added with a one-time code can't do these until it signs in with
+  a passkey.
+
+Tools can still read each other's, as can games: they share an origin.
+
+## Rules
+
+- **Never log or keep** what's sent, tokens or addresses. Invocation logs are
+  off for that reason. Sessions are kept as a SHA-256 of their token, and the
+  limit on requests is Cloudflare's own count.
+- **Never change `RP_ID`.** Passkeys are made for `michaelwarkentin.com`, and
+  stop working if it changes.
+- **Never change `keys.js`** once a page uses it, or a site's name in `SITES`: it
+  locks people out. Pages have copies of it, and `test/keys.test.js` holds the
+  answers that each must give.
+- **Keep a passkey's name general.** Phones list one as "My account" for
+  michaelwarkentin.com, for good, whichever site it was made on.
+
+## Syncing
+
+A device sends the items it has changed and the version it last heard, and gets
+back everything on its site that has changed since. Each item carries when it
+last changed, and the newest wins; one that's removed stays as an empty row, so
+that devices that were off hear of it. A site can have 300 items in an account,
+of up to about 6 KB each. Tools or games that share a site share those, so start
+an item's id with whose it is, like `road-trip-weather_`. Ids aren't encrypted:
+make the rest random, or a fixed word like `settings`, never anything about
+what's inside.
+
+An account nobody opens for a year, on any site, is deleted by a daily tidy-up.
+
+## Setting it up
+
+mwarkentin/infra (`accounts.tf`) makes the databases and hands their ids to this
+repo as the `ACCOUNTS_DB_ID` and `ACCOUNTS_PREVIEWS_DB_ID` variables. **Deploy
+accounts** (`.github/workflows/accounts.yml`) then applies the migrations and
+deploys, on every push to `main` that changes `accounts/`. The address is a
+custom domain in infra's `worker_domains.tf`, added once the first deploy has
+made the Worker. There are no secrets.
+
+A deployed migration can't be changed: add another file to `migrations/`.
+
+## Previews
+
+Two kinds of test copy (`wrangler.preview.toml`), both for the previews of tools
+and games only:
+
+- `https://main-accounts-preview.mwarkentin.workers.dev` is always there. **Deploy
+  accounts** keeps it as the live one is. It's what games' previews can use.
+- `https://pr-<number>-accounts-preview.mwarkentin.workers.dev` is for a pull
+  request here that changes `accounts/`, and goes when that closes.
+
+They share a database of test accounts, so a passkey made in one works in the
+others, and a pull request's migrations reach them all. Passkeys there are for
+`mwarkentin.workers.dev`, so never for the live sites.
+
+## Tests
+
+```sh
+cd accounts && npm ci && npm test   # the Worker, with real signatures, and keys.js
+```
+
+`pytest` runs them too (`tests/test_accounts_worker.py`). Cloudflare's own
+runtime can differ from Node: try `npx wrangler@4.151.0 dev` before changing how
+it's put together.

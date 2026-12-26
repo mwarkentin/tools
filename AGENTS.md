@@ -37,8 +37,11 @@ Cloudflare Worker with only static assets (`site/`, see `site/README.md`).
   which keeps the 511 sites' keys and fetches them on a schedule. See
   `reports/README.md`.
 - `trips/`: the Worker that keeps Road trip weather's saved trips for people
-  who sign in with a passkey, encrypted on their devices. It's the only part
-  of the repo with npm dependencies. See `trips/README.md`.
+  who sign in with a passkey, encrypted on their devices. See
+  `trips/README.md`.
+- `accounts/`: the Worker for one passkey account across tools and games, which
+  is to take over from `trips/`. Nothing uses it yet. See `accounts/README.md`.
+  These two are the only parts of the repo with npm dependencies.
 - `preview/`: the Worker that serves each pull request's preview of the site.
   The Preview workflow comments with its link; see Previews in
   `site/README.md`.
@@ -160,6 +163,10 @@ network access.
   `tests/test_road_trip_weather_account.py` fails if a place, a coordinate, a
   code or the key reaches it. The key and the account's token are in
   `localStorage`, like the trips themselves, so any tool here could read them.
+- The same goes for the accounts Worker (`accounts/`), for every site's items. A
+  page keeps only its own site's key and token, never the account's key, and
+  copies `accounts/keys.js` as it is: changing how a key or box is made locks
+  people out.
 
 ## APIs that work from the browser
 

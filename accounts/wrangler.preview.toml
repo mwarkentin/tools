@@ -1,0 +1,43 @@
+# Test copies of the accounts Worker, for the previews of tools and games:
+#
+#   https://main-accounts-preview.mwarkentin.workers.dev, always there, kept as
+#   the live one is by the "Deploy accounts" workflow (accounts.yml)
+#   https://pr-<number>-accounts-preview.mwarkentin.workers.dev, for a pull
+#   request here that changes accounts/ (preview.yml)
+#
+# It's a Worker of its own, never deployed, so that no preview can become
+# accounts. They all share a database of test accounts, never the real one.
+name = "accounts-preview"
+main = "worker.js"
+compatibility_date = "2026-10-01"
+
+# wrangler d1 reads databases from here, to apply migrations; Previews take
+# theirs from below. Keep the two in step. The workflows put mwarkentin/infra's
+# id in place of the placeholder.
+[[d1_databases]]
+binding = "DB"
+database_name = "accounts-previews"
+database_id = "ACCOUNTS_PREVIEWS_DB_ID"
+
+[observability]
+enabled = true
+
+[observability.logs]
+invocation_logs = false
+
+[previews.vars]
+SITES = "tools=https://pr-*-tools-preview.mwarkentin.workers.dev,games=https://pr-*-games-preview.mwarkentin.workers.dev"
+RP_ID = "mwarkentin.workers.dev"
+
+[[previews.d1_databases]]
+binding = "DB"
+database_name = "accounts-previews"
+database_id = "ACCOUNTS_PREVIEWS_DB_ID"
+
+[[previews.ratelimits]]
+name = "LIMIT"
+namespace_id = "7611"
+
+  [previews.ratelimits.simple]
+  limit = 60
+  period = 60
