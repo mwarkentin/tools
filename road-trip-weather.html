@@ -2529,10 +2529,10 @@ $('account-close').addEventListener('click', () => $('account').close());
 $('account').addEventListener('close', () => { shownCode = null; });
 $('account').addEventListener('click', ({ target }) => {
   const { act } = target.closest('[data-act]')?.dataset ?? {};
-  if (act) accountAction(act);
+  if (act) onAccount(act);
   if (target === $('account')) $('account').close(); // the page behind it
 });
-$('account').addEventListener('keydown', ({ key, target }) => { if (key === 'Enter' && target.id === 'code') accountAction('use-code'); });
+$('account').addEventListener('keydown', ({ key, target }) => { if (key === 'Enter' && target.id === 'code') onAccount('use-code'); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) syncTrips(); });
 addEventListener('online', syncTrips);
 setInterval(() => { if (!document.hidden) syncTrips(); }, 60000);
@@ -2884,7 +2884,7 @@ const accountActions = {
   },
 };
 
-async function accountAction(act) {
+async function onAccount(act) {
   const buttons = [...$('account-body').querySelectorAll('button')];
   if (act !== 'forget') sure = false;
   accountNews = '';
