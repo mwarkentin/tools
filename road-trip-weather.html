@@ -91,6 +91,17 @@
   #help h3 { margin: 18px 0 4px; font-size: 1.05rem; }
   #help p + p { margin-top: 8px; }
 
+  /* What's gone wrong, over the top of whatever's on screen */
+  #problem { position: sticky; top: 0; z-index: 10; padding-block: 10px; background: #a81228; color: #fff; }
+  #problem .wrap { display: flex; align-items: center; gap: 4px; }
+  #problem-text { flex: 1; font-size: 0.95rem; line-height: 1.35; }
+  #problem-text p + p { margin-top: 6px; }
+  #problem-text b { display: block; font-size: 1.05rem; }
+  #problem button { flex: none; height: 44px; padding: 0 12px; border: 2px solid currentColor; border-radius: 6px; background: none; font-weight: 600; }
+  #problem #dismiss { width: 44px; margin-right: -12px; padding: 0; border-color: transparent; font-size: 1.5rem; line-height: 1; }
+  #problem button:disabled { opacity: 0.6; }
+  #problem :focus-visible { outline-color: #fff; }
+
   /* Trip form */
   .sign { background: var(--sign); color: var(--sign-ink); padding-block: 1.4rem 1.6rem; }
   .sign .titled { justify-content: space-between; margin-bottom: 1rem; }
@@ -235,6 +246,8 @@
   .place .report::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 2px; background: var(--r, var(--clear)); }
   .place .report.stale { opacity: 0.6; }
   .place .warn { font-weight: 600; }
+  #reports-note b { color: var(--fg); }
+  #reports-note .missing::before { content: "⚠︎ "; }
   #reports-note:empty, #map-key[hidden] { display: none; }
   #reports-note { margin-top: 8px; }
   #reports-note b { color: var(--fg); }
@@ -256,6 +269,14 @@
 </style>
 </head>
 <body>
+  <div id="problem" role="alert" hidden>
+    <div class="wrap">
+      <div id="problem-text"></div>
+      <button type="button" id="retry">Try again</button>
+      <button type="button" id="dismiss" aria-label="Hide this message">×</button>
+    </div>
+  </div>
+
 <svg width="0" height="0" style="position: absolute" aria-hidden="true">
   <path id="puff" d="M8 19h11a5 5 0 0 0 .6-9.96A7 7 0 0 0 6.2 10.6 4.3 4.3 0 0 0 8 19Z"/>
   <symbol id="sun" viewBox="0 0 28 28"><circle cx="14" cy="14" r="5"/><path d="M14 3v3M14 22v3M3 14h3M22 14h3M6.2 6.200l2.1 2.100M19.7 19.700l2.1 2.100M21.8 6.200l-2.1 2.100M8.3 19.700l-2.1 2.1"/></symbol>
@@ -575,6 +596,30 @@ function nearestPlace(lat, lon, cityBias = 3) {
 
 // Counts that something was done, never with what: analytics.js sends only the names it lists.
 const countAction = (name) => dispatchEvent(new CustomEvent('tool-action', { detail: name }));
+// ---- What's gone wrong, at the top of the page until it's put right ----
+
+const COULD_NOT = { 'place search': "Couldn't look up places", routing: "Couldn't find the route", weather: "Couldn't get the weather" };
+const problems = new Map(); // check, search, roads or map: { title, text }
+let hiddenProblems = ''; // those on show when it was last closed
+
+function setProblem(kind, title, text) {
+  if (title) problems.set(kind, { title, text });
+  else problems.delete(kind);
+  const html = ['check', 'search', 'roads', 'map'].filter((name) => problems.has(name))
+    .map((name) => `<p><b>${escapeHtml(problems.get(name).title)}</b> ${escapeHtml(problems.get(name).text)}</p>`).join('');
+  if (!html) hiddenProblems = '';
+  $('problem').hidden = !html || html === hiddenProblems;
+  $('retry').hidden = !problems.has('check') && !problems.has('map');
+  if ($('problem-text').dataset.shown !== html) $('problem-text').innerHTML = $('problem-text').dataset.shown = html;
+}
+
+function retry() {
+  retryMap();
+  if (!problems.has('check') || $('check').disabled) return;
+  if (drive && route) refresh();
+  else check();
+}
+
 const FAILURES = { 'place search': 'place-search-failed', routing: 'routing-failed', weather: 'forecast-failed' };
 
 // These are free services that sometimes stall, so give up after 12 seconds and try once more.
@@ -1273,19 +1318,7 @@ function canDraw() {
 
 const keepPage = () => navigator.serviceWorker?.register('/road-trip-weather-sw.js', { scope: '/road-trip-weather' }).catch(() => {});
 
-addEventListener('online', () => {
-  if (map && blankMap) {
-    blankMap = false;
-    map.setStyle(mapStyle());
-  } else if (!map && drawn) {
-    mapLibrary = null; // it may only have failed for want of a signal
-    $('map').hidden = false;
-    drawMap(drawn);
-  }
-  if (!outdated || $('check').disabled) return;
-  if (drive) refresh();
-  else check();
-});
+addEventListener('online', retry);
 
 // ---- Drawing ----
 
@@ -1372,7 +1405,7 @@ function drawReportsNote({ points, worst }) {
   const parts = closures.slice(0, 2).map((text) => `<b>Reported closed: ${escapeHtml(text)}.</b>`);
   if (warnings.size) parts.push(`${[...warnings].map(([name, point], i) => `${escapeHtml(i ? name.toLowerCase() : name)} near ${escapeHtml(place(point))}`).join(', ')}.`);
   parts.push(...old);
-  if (reports.failed.length) parts.push(`Couldn't get reports from ${escapeHtml(reports.failed.join(' or '))}.`);
+  if (reports.failed.length) parts.unshift(`<b class="missing">Couldn't get reports from ${escapeHtml(reports.failed.join(' or '))}.</b>`);
   const listed = (items) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`);
   const areas = reports.covered.flatMap(({ areas: names = [] }) => names);
   parts.push(`Road reports cover only ${escapeHtml(listed(['Québec', 'British Columbia', ...areas]))} so far.`);
@@ -1807,6 +1840,17 @@ let blankMap = false; // whether the map behind the route couldn't be had
 let mapPlan = null;
 let mapRoute = null;
 
+function retryMap() {
+  if (map && blankMap) {
+    blankMap = false;
+    map.setStyle(mapStyle());
+  } else if (!map && drawn) {
+    mapLibrary = null; // it may only have failed for want of a signal
+    $('map').hidden = false;
+    drawMap(drawn);
+  }
+}
+
 // MapLibre is about 1 MB and UMD only, so it loads with the first result instead of with the page.
 function loadMapLibrary() {
   mapLibrary ??= new Promise((resolve, reject) => {
@@ -1827,15 +1871,20 @@ async function drawMap(plan) {
     }
     map = new maplibregl.Map({ container: 'map', style: mapStyle(), center: [stops[0].lon, stops[0].lat], zoom: 5, cooperativeGestures: true, attributionControl: { compact: true } });
   } catch {
-    $('map').hidden = true; // no library or no WebGL; the rest of the page still works
+    $('map').hidden = true; // no library or no WebGL
+    setProblem('map', "Couldn't load the map", 'The rest of the page still works.');
     return;
   }
   map.addControl(new maplibregl.NavigationControl({ showCompass: false }));
-  map.on('style.load', paintRoute);
+  map.on('style.load', () => {
+    if (!blankMap) setProblem('map');
+    paintRoute();
+  });
   // With no signal and no map kept, the route is drawn on a blank one.
   map.on('error', () => {
     if (blankMap || map.getStyle()) return; // only a piece of it is missing
     blankMap = true;
+    setProblem('map', "Couldn't load the map", 'Your route is drawn without the streets and towns behind it.');
     map.setStyle({ version: 8, sources: {}, layers: [] });
   });
   map.on('click', 'others', ({ features }) => chooseRoute(features[0].properties.index));
@@ -1975,6 +2024,8 @@ async function check(action) {
   closeLists();
   $('check').disabled = true;
   $('check').textContent = 'Checking…';
+  $('retry').disabled = true;
+  setProblem('search');
   try {
     const local = $('depart').value;
     await resolveStops();
@@ -1989,6 +2040,7 @@ async function check(action) {
       let found = null;
       if (!kept?.route.mapped || now() - kept.routed > ROUTE_DAYS * 86400) {
         found = await fetchRoutes().catch((error) => { if (!kept) throw error; });
+        setProblem('roads', found || !kept ? '' : 'This route may be out of date', `Couldn't look for a newer one, so it's from ${kept && day(kept.routed, stops[0].zone)}.`);
         if (id !== latestCheck) return;
       }
       if (found) {
@@ -2005,6 +2057,7 @@ async function check(action) {
       loadReports(); // in the background; draws again when they're here
     }
     outdated = false;
+    setProblem('check');
     draw();
     keepTrip();
     keepPage();
@@ -2016,14 +2069,17 @@ async function check(action) {
     if (canDraw()) { // an old forecast beats none
       outdated = true;
       draw();
-      if (!drive && drawn.worst) setStatus(stillFrom());
+      setProblem('check', 'This forecast is out of date', stillFrom());
       return;
     }
     $('results').hidden = true;
-    setStatus(error.message);
+    // What only the person can put right stays beside the form.
+    setStatus(error.service ? '' : error.message);
+    if (error.service) setProblem('check', COULD_NOT[error.service], error.message);
+    else setProblem('check');
   } finally {
     if (id === latestCheck) {
-      $('check').disabled = false;
+      $('check').disabled = $('retry').disabled = false;
       $('check').textContent = 'Check the route';
     }
   }
@@ -2174,6 +2230,7 @@ function endDrive() {
   drive = null;
   ahead = null;
   outdated = false;
+  for (const kind of ['check', 'roads']) setProblem(kind);
   forgetDrive();
   setDepart(upcoming(openTrip()?.depart ?? depart));
   drawTrips();
@@ -2266,10 +2323,11 @@ async function nextLeg() {
   const leaveAt = fromLocal(nextDay + toLocal(left, stops[0].zone).slice(10), zone);
 
   latestCheck++; // drop a check under way
-  $('check').disabled = false;
+  $('check').disabled = $('retry').disabled = false;
   $('check').textContent = 'Check the route';
   drive = null; // still stored, so My trips goes back to it
   outdated = false;
+  for (const kind of ['check', 'roads']) setProblem(kind);
   setOpen(null); // so that saving makes a new trip
   removed = null;
   [routes, route, forecast, reports, routeChoice] = [[], null, null, null, 0];
@@ -2291,6 +2349,7 @@ async function openSaved(id) {
   if (!trip || !restore((current ?? trip).data)) return;
   drive = current;
   outdated = false;
+  for (const kind of ['check', 'roads']) setProblem(kind);
   setOpen(trip);
   removed = null;
   [routes, route, forecast, reports] = [[], null, null, null];
@@ -2377,6 +2436,14 @@ $('trips').addEventListener('click', ({ target }) => {
 });
 $('leave').addEventListener('click', leave);
 $('refresh').addEventListener('click', refresh);
+$('retry').addEventListener('click', () => {
+  hiddenProblems = '';
+  retry();
+});
+$('dismiss').addEventListener('click', () => {
+  hiddenProblems = $('problem-text').dataset.shown;
+  $('problem').hidden = true;
+});
 $('next-stop').addEventListener('click', findNextStop);
 $('end').addEventListener('click', () => {
   endDrive();
@@ -2459,9 +2526,10 @@ async function suggest(stop, text) {
     found = await searchPlaces(text, stop);
   } catch (error) {
     countAction('place-search-failed');
-    if (id === latestSearch) setStatus(error.message);
+    if (id === latestSearch) setProblem('search', COULD_NOT['place search'], error.message);
     return;
   }
+  setProblem('search');
   if (id !== latestSearch || !found.length) return;
   matches = found;
   const list = $(`list-${stop}`);
