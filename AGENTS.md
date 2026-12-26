@@ -154,6 +154,12 @@ network access.
   site of its own, `tools-actions`, so page views stay as they are. A name
   says only that something happened: never add a place, a time, a number or
   anything typed to one, and never build one from input.
+- Road trip weather's account (`trips/`) must never send the server anything it
+  can read about a trip. Seal whatever is added to one with the account's key
+  first, and never send the key, a code or a passkey's PRF result.
+  `tests/test_road_trip_weather_account.py` fails if a place, a coordinate, a
+  code or the key reaches it. The key and the account's token are in
+  `localStorage`, like the trips themselves, so any tool here could read them.
 
 ## APIs that work from the browser
 
