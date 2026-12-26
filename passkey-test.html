@@ -41,17 +41,19 @@
     <button type="button" id="create">1. Create a passkey</button>
     <button type="button" id="sign-in">2. Sign in</button>
     <button type="button" id="key">3. Check for an encryption key</button>
+    <button type="button" id="reload">Reload this page</button>
   </div>
   <p id="status" class="note" role="status"></p>
 
-  <h2>What to try</h2>
+  <h2>Round two, from the Home Screen</h2>
+  <p>Before each of these, close this app all the way (swipe up and flick it away), then open it again.</p>
   <ol>
-    <li>Here in Safari, create a passkey, then sign in three times.</li>
-    <li>Add this page to your Home Screen (Share, then Add to Home Screen) and open it from there.</li>
-    <li>There, just sign in three times. Don't create another.</li>
-    <li>Check for an encryption key in both. The key's name should be the same.</li>
-    <li>Copy the results in both places, and paste them into the chat.</li>
+    <li>Tap Sign in once. Do this one three times.</li>
+    <li>Tap Check for an encryption key once.</li>
+    <li>Sign in, tap Reload this page, then sign in again.</li>
+    <li>Sign in, wait 30 seconds, then sign in again.</li>
   </ol>
+  <p>Then, in Safari, sign in twice and check for an encryption key. Copy the results in both places and paste them into the chat.</p>
   <p class="note" style="margin-top: 8px">Watch for Face ID asking twice, or a prompt that never closes. Nothing here is sent anywhere. When you're done, delete the passkeys named “Road trip test” in the Passwords app.</p>
 
   <h2>Results</h2>
@@ -84,7 +86,7 @@ const random = (length) => crypto.getRandomValues(new Uint8Array(length));
 const toBase64 = (buffer) => btoa(String.fromCharCode(...new Uint8Array(buffer)));
 const fromBase64 = (text) => Uint8Array.from(atob(text), (character) => character.charCodeAt(0));
 
-let saved = { results: [], keys: {} }; // keys: each passkey made here, with its public key
+let saved = { results: [], keys: {}, openings: 0 }; // keys: each passkey made here, with its public key
 try {
   saved = { ...saved, ...JSON.parse(localStorage.getItem(STORAGE_KEY)) };
 } catch {
@@ -98,6 +100,12 @@ function save() {
     // The results are still on the page.
   }
 }
+
+saved.openings++;
+save();
+const reloaded = performance.getEntriesByType('navigation')[0]?.type === 'reload';
+let tries = 0; // since the page was opened
+let lastTry = null; // when it ended
 
 function draw() {
   $('none').hidden = saved.results.length > 0;
@@ -175,6 +183,8 @@ async function attempt(title, action) {
   for (const button of buttons) button.disabled = true;
   $('status').textContent = 'Waiting for your device…';
   const started = performance.now();
+  const gap = lastTry === null ? '' : `, ${Math.round((started - lastTry) / 1000)} s after the last`;
+  const place = `${where}, opening ${saved.openings}${reloaded ? ' (reloaded)' : ''}, try ${++tries}${gap}${document.hasFocus() ? '' : ', no focus'}`;
   let ok = true;
   let outcome;
   try {
@@ -183,9 +193,10 @@ async function attempt(title, action) {
     ok = false;
     outcome = `${error.name}: ${error.message}`;
   }
-  const seconds = ((performance.now() - started) / 1000).toFixed(1);
+  lastTry = performance.now();
+  const seconds = ((lastTry - started) / 1000).toFixed(1);
   const time = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
-  saved.results.unshift({ ok, title: `${title}: ${ok ? 'worked' : 'failed'}`, detail: `${outcome} ${where}, ${time}, took ${seconds} s.` });
+  saved.results.unshift({ ok, title: `${title}: ${ok ? 'worked' : 'failed'}`, detail: `${outcome} ${place}, ${time}, took ${seconds} s.` });
   save();
   draw();
   $('status').textContent = '';
@@ -195,6 +206,7 @@ async function attempt(title, action) {
 $('create').addEventListener('click', () => attempt('Create', create));
 $('sign-in').addEventListener('click', () => attempt('Sign in', signIn));
 $('key').addEventListener('click', () => attempt('Encryption key', encryptionKey));
+$('reload').addEventListener('click', () => location.reload());
 $('clear').addEventListener('click', () => {
   saved.results = []; // but not the public keys, which later sign-ins are checked against
   save();

@@ -46,6 +46,17 @@ def test_signs_in_where_the_passkey_was_not_made(phone: Page):
     expect(phone.locator(RESULTS)).to_contain_text("Made somewhere else")
 
 
+def test_notes_each_opening_and_try(phone: Page):
+    phone.click("#create")
+    expect(phone.locator(RESULTS)).to_contain_text("Browser, opening 1, try 1, ")
+    phone.click("#sign-in")
+    expect(phone.locator(RESULTS).first).to_contain_text(re.compile(r"opening 1, try 2, \d+ s after the last, "))
+    phone.click("#reload")
+    phone.wait_for_function("performance.getEntriesByType('navigation')[0].type === 'reload'")
+    phone.click("#sign-in")
+    expect(phone.locator(RESULTS).first).to_contain_text("opening 2 (reloaded), try 1, ")
+
+
 def test_gets_the_same_encryption_key_each_time(phone: Page):
     phone.click("#create")
     for count in (2, 3):
