@@ -7,6 +7,10 @@ name: Preview
 # comment on the pull request links to it, and to the tools it changes, and is
 # kept up to date. The Preview is deleted when the pull request closes. See
 # "Previews" in site/README.md.
+#
+# One that changes the saved trips Worker (trips/) or Road trip weather, which
+# uses it, gets a copy of that Worker too, with test trips
+# (trips/wrangler.preview.toml). The site's copy finds it by its number.
 
 on:
   pull_request:
@@ -72,8 +76,31 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          npx --yes wrangler@4.151.0 preview delete --worker-name tools-preview --name "$PREVIEW" --skip-confirmation \
-            || echo "::notice::No Preview $PREVIEW to delete, or it couldn't be deleted. Check tools-preview's Previews in the Cloudflare dashboard."
+          for worker in tools-preview tools-trips-preview; do
+            npx --yes wrangler@4.151.0 preview delete --worker-name "$worker" --name "$PREVIEW" --skip-confirmation \
+              || echo "::notice::No $worker Preview $PREVIEW to delete, or it couldn't be deleted. Check its Previews in the Cloudflare dashboard."
+          done
+
+      # Before the site's copy, so that it's there to be used.
+      - name: See if this needs a copy of the saved trips Worker
+        id: trips
+        if: steps.open.outputs.open == 'true' && vars.TRIPS_PREVIEWS_DB_ID != ''
+        run: |
+          changed="$(git diff --name-only HEAD^1 HEAD -- trips road-trip-weather.html)"
+          echo "needed=$([ -n "$changed" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - name: Create or update the saved trips Worker's Preview
+        if: steps.trips.outputs.needed == 'true'
+        working-directory: trips
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          DB_ID: ${{ vars.TRIPS_PREVIEWS_DB_ID }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          npm ci --ignore-scripts
+          sed -i "s/^database_id = \"TRIPS_PREVIEWS_DB_ID\"$/database_id = \"$DB_ID\"/" wrangler.preview.toml
+          npx --yes wrangler@4.151.0 d1 migrations apply tools-trips-previews --remote --config wrangler.preview.toml
+          npx --yes wrangler@4.151.0 preview --config wrangler.preview.toml --name "$PREVIEW" --message "$SHA"
 
       - name: Create or update the Preview
         id: preview
@@ -147,5 +174,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          npx --yes wrangler@4.151.0 preview delete --worker-name tools-preview --name "$PREVIEW" --skip-confirmation \
-            || echo "::notice::No Preview $PREVIEW to delete, or it couldn't be deleted. Check tools-preview's Previews in the Cloudflare dashboard."
+          for worker in tools-preview tools-trips-preview; do
+            npx --yes wrangler@4.151.0 preview delete --worker-name "$worker" --name "$PREVIEW" --skip-confirmation \
+              || echo "::notice::No $worker Preview $PREVIEW to delete, or it couldn't be deleted. Check its Previews in the Cloudflare dashboard."
+          done

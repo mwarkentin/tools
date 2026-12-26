@@ -36,6 +36,9 @@ Cloudflare Worker with only static assets (`site/`, see `site/README.md`).
 - `reports/`: the Worker behind Road trip weather's 511 road reports,
   which keeps the 511 sites' keys and fetches them on a schedule. See
   `reports/README.md`.
+- `trips/`: the Worker that keeps Road trip weather's saved trips for people
+  who sign in with a passkey, encrypted on their devices. It's the only part
+  of the repo with npm dependencies. See `trips/README.md`.
 - `preview/`: the Worker that serves each pull request's preview of the site.
   The Preview workflow comments with its link; see Previews in
   `site/README.md`.
