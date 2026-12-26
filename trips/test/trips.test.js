@@ -45,6 +45,8 @@ test('makes a passkey, and signs in with it on another phone', async () => {
   assert.equal(made.status, 200);
   const { options } = await post('passkeys/start');
   assert.equal(options.rp.id, RP_ID);
+  // A passkey keeps the name it's made with, so it can't be this one tool's.
+  assert.deepEqual([options.rp.name, options.user.name, options.user.displayName], ['michaelwarkentin.com', 'My account', 'My account']);
   assert.deepEqual([options.authenticatorSelection.residentKey, options.authenticatorSelection.userVerification], ['required', 'required']);
 
   const back = await signIn(device);

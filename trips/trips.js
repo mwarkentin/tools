@@ -29,7 +29,10 @@ export const MOST_TRIPS = 300;
 export const MOST_ROWS = 3000; // with those removed
 const MOST_PASSKEYS = 20;
 const MOST_BODY = 512 * 1024;
-const NAME = 'Road trip weather';
+// What a phone lists a passkey under, for good: it's named as it's made. It says
+// nothing of trips, so that games could take the same passkeys (RP_ID).
+const SITE = 'michaelwarkentin.com';
+const USER = 'My account';
 
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
 const isText = (value, most) => typeof value === 'string' && value.length > 0 && value.length <= most && BASE64URL.test(value);
@@ -122,11 +125,11 @@ const routes = {
     const { results: known } = await db.prepare('SELECT id, transports FROM passkeys WHERE account = ?').bind(account).all();
     if (known.length >= MOST_PASSKEYS) throw new Refused(409, 'that list has all the passkeys it can');
     const options = await generateRegistrationOptions({
-      rpName: NAME,
+      rpName: SITE,
       rpID: env.RP_ID,
       userID: new TextEncoder().encode(account),
-      userName: 'My trips',
-      userDisplayName: 'My trips',
+      userName: USER,
+      userDisplayName: USER,
       excludeCredentials: known.map(({ id, transports }) => ({ id, transports: JSON.parse(transports) })),
       authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
     });
