@@ -1421,7 +1421,7 @@ function drawGrid(plan) {
     const newDay = date !== previousDay && i < plans.length - 3;
     previousDay = date;
     const hourName = format(option.time, zone, { hour: 'numeric' });
-    const showHour = current || (Number(toLocal(option.time, zone).slice(11, 13)) % 3 === 0 && Math.abs(i - plans.indexOf(plan)) > 1);
+    const showHour = current || (Number(toLocal(option.time, zone).slice(11, 13)) % 3 === 0 && Math.abs(i - plans.indexOf(plan)) > 2); // room for "12:55p" beside the chosen one
     const end = option.points.at(-1);
     const stripes = option.points.map(({ start, end, weather }) => `${colour(weather)} ${(start * 100).toFixed(1)}% ${(end * 100).toFixed(1)}%`);
     return `<button type="button" class="col" data-time="${option.time}" aria-pressed="${current}"

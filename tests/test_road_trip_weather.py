@@ -151,7 +151,8 @@ def test_compares_when_you_would_leave_and_arrive(page: Page, site_url, requests
     assert leave["y"] + leave["height"] <= bar["y"] and bar["y"] + bar["height"] <= arrive["y"]
     assert abs(box("#arrive-label")["y"] - arrive["y"]) < 2  # beside the times it's for
 
-    # No two times touch, whichever column is chosen.
+    # No two times touch, whichever column is chosen, even in a wide font.
+    page.add_style_tag(content="#grid .hour { font-family: 'DejaVu Sans', Verdana, sans-serif; letter-spacing: 0.05em }")
     for i in range(6):
         page.locator("#grid .col").nth(i).click()
         spans = page.locator("#grid .arrive").evaluate_all("all => all.filter((e) => e.textContent).map((e) => e.getBoundingClientRect()).map(({ left, right }) => [left, right])")
