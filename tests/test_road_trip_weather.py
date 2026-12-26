@@ -164,6 +164,36 @@ def test_compares_when_you_would_leave_and_arrive(page: Page, site_url, requests
     expect(page.locator("#arrive-label")).to_be_hidden()
 
 
+def test_the_buttons_line_up_on_a_phone(page: Page, site_url, requests):
+    def rows() -> list[list[str]]:
+        """The buttons in each row, checking that every row is as wide as the page."""
+        found = {}
+        for button in page.locator("#actions button:visible").all():
+            box = button.bounding_box()
+            assert box["height"] >= 44
+            found.setdefault(box["y"], []).append((box["x"], box["x"] + box["width"], button.inner_text()))
+        assert all(round(row[0][0]) == 16 and round(row[-1][1]) == 359 for row in found.values())
+        return [[text for _, _, text in row] for row in found.values()]
+
+    page.set_viewport_size({"width": 375, "height": 740})
+    page.goto(site_url + trip(TORONTO, MONTREAL))
+    expect(page.locator("#headline")).to_be_visible()
+    assert rows() == [["I've left", "Save this trip"], ["Copy link", "Plan next leg"]]
+    page.click("#save")
+    page.select_option("#pace", "1.5")
+    expect(page.locator("#save-new")).to_be_visible()
+    assert rows() == [["I've left"], ["Save changes", "Save as new"], ["Copy link", "Plan next leg"]]
+    be_at(page, START)
+    page.click("#leave")
+    expect(page.locator("#refresh")).to_have_text("Update")
+    assert rows() == [["Find next stop"], ["Update", "End trip"], ["Copy link", "Plan next leg"]]
+
+    # Not until nearer the time.
+    reopen(page, site_url + leaving(trip(TORONTO, MONTREAL), "2026-12-23T14:00:00Z"))
+    expect(page.locator("#leave")).to_be_hidden()
+    assert rows() == [["Save this trip"], ["Copy link", "Plan next leg"]]
+
+
 def test_a_trip_kept_with_the_routers_own_times_is_looked_up_again(page: Page, site_url, requests):
     page.goto(site_url + trip(TORONTO, MONTREAL))
     expect(page.locator("#facts")).to_contain_text("270 km, 3 h Temperature")
@@ -1143,7 +1173,7 @@ def test_says_when_there_is_nowhere_to_stop_or_no_telling(page: Page, site_url, 
     expect(page.locator(FIND)).to_have_text("Find places to stop")
 
 
-NEXT_LEG = "#saving [data-next-leg]"
+NEXT_LEG = "#next-leg"
 
 
 def test_plans_the_next_leg_from_where_this_one_ends(page: Page, site_url, requests):
@@ -1252,7 +1282,7 @@ def test_shows_what_is_left_from_where_you_are(page: Page, site_url, requests, a
     set_out(page, site_url + trip(TORONTO, MONTREAL))
     expect(page.locator("#facts")).to_have_text("Arrive 12:00 PM To go 270 km, 3 h Temperature −4°")
     expect(page.locator("#headline")).to_have_text("Light snow the rest of the way")
-    for hidden in ("#compare", "#better", "#saving", "#routes"):
+    for hidden in ("#compare", "#better", "#leave", "#save", "#routes"):
         expect(page.locator(hidden)).to_be_hidden()
     expect(page.locator("#itinerary li")).to_have_count(13)
     assert "trip-started" in actions()
@@ -1506,7 +1536,7 @@ def test_looking_at_another_trip_on_the_way(page: Page, site_url, requests):
 
 def test_planning_the_next_leg_on_the_way(page: Page, site_url, requests):
     set_out(page, site_url + trip(TORONTO, MONTREAL))
-    page.click("#driving [data-next-leg]")
+    page.click("#next-leg")
     expect(page.locator("#stop-0")).to_have_value("Montréal")
     expect(page.locator("#depart")).to_have_value("2026-12-21T09:00")
     expect(page.locator("label[for=depart]")).to_have_text("Leave at")
