@@ -6,8 +6,9 @@ on [tools](https://tools.michaelwarkentin.com) and
 there's no name, email or password. This Worker checks passkeys and keeps each
 site's saved items, which arrive encrypted.
 
-Road trip weather keeps its saved trips here. No game uses it yet. It took the
-place of a Worker for trips alone, whose accounts didn't come along: that page
+Road trip weather keeps its saved trips here, Letterfield its surveyor, and War
+and Fogbound their records. Wet Paint uses it to let someone signed in share
+more paintings (see Passes). It took the place of a Worker for trips alone, whose accounts didn't come along: that page
 says to make a new one, and the trips on the phone go into it.
 
 It answers at `account.michaelwarkentin.com`, to our own pages only.
@@ -80,6 +81,29 @@ make the rest random, or a fixed word like `settings`, never anything about
 what's inside.
 
 An account nobody opens for a year, on any site, is deleted by a daily tidy-up.
+
+## Passes
+
+Another Worker of ours sometimes needs to know who's asking, as the games' does to
+count the paintings someone has shared from Wet Paint. A page never sends it the
+account's token or id. It gets a pass here instead (`passes`, for one thing, like
+`paintings`), and sends that:
+
+1. The page asks for a pass with its token, and gets a random one, good for five
+   minutes and one use.
+2. The other Worker trades it in (`passes/use`), sending the page's own `Origin`.
+   It gets back `who`, a SHA-256 of the site, the thing and the account's id: the
+   same every time, and different for another thing or site.
+
+So that Worker can tell one account from another, and can't act for one or work
+out which it is. What it keeps under a `who` isn't here, and isn't encrypted.
+
+**Shared paintings go with the account.** Before an account is deleted, by its
+owner or by the yearly tidy-up, this Worker gives the games' one a pass at
+`PAINTINGS_FORGET`, to delete all it shared. If that fails the account stays, and
+the answer is 503: try again later. The test copies don't have `PAINTINGS_FORGET`,
+since each preview has a games Worker of its own; what they share goes after a
+month anyway.
 
 ## Setting it up
 

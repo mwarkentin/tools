@@ -2948,7 +2948,7 @@ function drawAccount() {
       html += jobs.map((job) => `<div class="job">${job}</div>`).join('');
       html += `<div class="stack">${button('join', 'Add another phone')}${mine.recovery && (mine.opens || holds?.key) ? button('recovery', 'Replace your recovery code') : ''}${button('sign-out', 'Sign out on this phone')}
         ${mine.passkey || holds ? button('forget', sure ? 'Yes, delete it for every phone' : 'Delete account') : ''}</div>
-        <p class="note">${sure ? 'This deletes the account and everything saved in it from the server. Each phone keeps the trips it has.' : `Anyone you add can see and change these trips. ${explainer}`}</p>`;
+        <p class="note">${sure ? 'This deletes the account and everything saved in it from the server, the games’ too. Each phone keeps the trips it has.' : `Anyone you add can see and change these trips. ${explainer}`}</p>`;
     }
   }
   if ($('account-body').dataset.shown !== html) $('account-body').innerHTML = $('account-body').dataset.shown = html;

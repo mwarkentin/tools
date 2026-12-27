@@ -17,6 +17,12 @@
 //   /v1/sign-out        {}                              → {}
 //   /v1/forget          {what: 'site' or 'account'}     → {} (*)
 //       All this site has saved, or the account and everything in it.
+//   /v1/passes          {for}                           → {pass}
+//   /v1/passes/use      {pass, for}                     → {who}
+//       Tells another Worker of ours who's asking, without a token leaving this one:
+//       a page gets a pass for one thing, like 'paintings', and that Worker trades
+//       it in, once, for a name that's the same every time for this account and
+//       that thing, and that nobody can work back to the account from.
 //
 // Those that act on an account take its token as `Authorization: Bearer <token>`.
 // Those marked (*) reach past one site, so they need a passkey or the recovery
@@ -45,6 +51,7 @@ const BASE64URL = /^[A-Za-z0-9_-]+$/;
 const isText = (value, most) => typeof value === 'string' && value.length > 0 && value.length <= most && BASE64URL.test(value);
 const isBox = (value) => isText(value, 8192);
 const isId = (value) => isText(value, 64);
+const isThing = (value) => typeof value === 'string' && /^[a-z][a-z-]{0,30}$/.test(value); // what a pass is for
 
 class Refused extends Error {
   constructor(status, message) {
@@ -61,6 +68,7 @@ const hashed = async (text) => toBase64url(await crypto.subtle.digest('SHA-256',
 // The request's origin and which site that is, or null if it isn't one of ours.
 // SITES is `<site>=<origin>`, with commas between. A * is for a pull request's
 // number, in previews only.
+const sites = (env) => env.SITES.split(',').map((entry) => entry.split('='));
 export function siteOf(request, env) {
   const origin = request.headers.get('Origin') ?? '';
   const matches = (pattern) => {
@@ -68,7 +76,7 @@ export function siteOf(request, env) {
     if (after === undefined) return origin === pattern;
     return origin.startsWith(before) && origin.endsWith(after) && /^\d+$/.test(origin.slice(before.length, origin.length - after.length));
   };
-  const [site] = env.SITES.split(',').map((entry) => entry.split('=')).find(([, pattern]) => matches(pattern)) ?? [];
+  const [site] = sites(env).find(([, pattern]) => matches(pattern)) ?? [];
   return site ? { site, origin } : null;
 }
 
@@ -271,9 +279,22 @@ const routes = {
     return {};
   },
 
-  async forget({ db, site, session, body }) {
+  async passes({ db, site, session, body, now }) {
+    if (!isThing(body.for)) throw new Refused(400, 'expected what the pass is for');
+    return { pass: await newPass(db, session.account, site, body.for, now) };
+  },
+
+  async 'passes/use'({ db, site, body, now }) {
+    const { challenge, account } = await endCeremony(db, 'pass', body.pass, now);
+    // One for something else, or from another site, is spent all the same.
+    if (challenge !== `${site} ${body.for}`) throw new Refused(410, 'that pass was for something else');
+    return { who: await hashed(`${challenge} ${account}`) };
+  },
+
+  async forget({ db, env, site, session, body, now }) {
     if (!['site', 'account'].includes(body.what)) throw new Refused(400, 'expected what to forget');
     needsProof(session);
+    if ((body.what === 'account' || site === 'games') && !(await forgetPaintings(env, session.account, now))) throw new Refused(503, "the paintings it shared couldn't be deleted");
     if (body.what === 'account') await forget(db, 'SELECT ?', session.account);
     else await runAll(db, ['items', 'codes', 'sessions'].map((table) => [`DELETE FROM ${table} WHERE account = ? AND site = ?`, session.account, site]));
     return {};
@@ -281,8 +302,29 @@ const routes = {
 };
 
 // Those anyone can ask for: the rest need a token, and passkeys take either.
-const OPEN = new Set(['sign-in/start', 'sign-in', 'codes/use']);
+const OPEN = new Set(['sign-in/start', 'sign-in', 'codes/use', 'passes/use']);
 const EITHER = new Set(['passkeys/start', 'passkeys']);
+
+const newPass = (db, account, site, thing, now) => startCeremony(db, 'pass', account, `${site} ${thing}`, now);
+
+// The paintings an account has shared from Wet Paint are with the games' Worker,
+// which knows whose they are by a pass alone. So it's given one, to delete them
+// all, before what it stands for goes. Answers whether they're gone.
+async function forgetPaintings(env, account, now) {
+  if (!env.PAINTINGS_FORGET) return true;
+  const [, origin] = sites(env).find(([site]) => site === 'games');
+  try {
+    const { status, ok } = await fetch(env.PAINTINGS_FORGET, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain', Origin: origin },
+      body: JSON.stringify({ pass: await newPass(env.DB, account, 'games', 'paintings', now) }),
+      signal: AbortSignal.timeout(10000),
+    });
+    return ok || status === 404; // 404: that Worker has never heard of paintings
+  } catch {
+    return false;
+  }
+}
 
 // Deletes the accounts a query picks, and everything that belongs to them.
 const forget = (db, picked, value) => runAll(db, [
@@ -325,5 +367,9 @@ export async function tidy(env, now = Date.now()) {
     ...['challenges', 'codes'].map((table) => [`DELETE FROM ${table} WHERE expires < ?`, now]),
     ['DELETE FROM sessions WHERE seen < ?', now - KEPT],
   ]);
-  await forget(env.DB, 'SELECT id FROM accounts WHERE seen < ?', now - KEPT);
+  // A few each day. Any whose paintings can't be deleted now wait for tomorrow.
+  const { results } = await env.DB.prepare('SELECT id FROM accounts WHERE seen < ? ORDER BY seen LIMIT 40').bind(now - KEPT).all();
+  const gone = [];
+  for (const { id } of results) if (await forgetPaintings(env, id, now)) gone.push(id);
+  if (gone.length) await forget(env.DB, 'SELECT value FROM json_each(?)', JSON.stringify(gone));
 }
