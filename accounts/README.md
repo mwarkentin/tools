@@ -6,9 +6,9 @@ on [tools](https://tools.michaelwarkentin.com) and
 there's no name, email or password. This Worker checks passkeys and keeps each
 site's saved items, which arrive encrypted.
 
-Road trip weather keeps its saved trips here. No game uses it yet. It took over
-from the saved trips Worker (`trips/`), whose accounts didn't come along: people
-make a new one, and the trips on their phone go into it.
+Road trip weather keeps its saved trips here. No game uses it yet. It took the
+place of a Worker for trips alone, whose accounts didn't come along: that page
+says to make a new one, and the trips on the phone go into it.
 
 It answers at `account.michaelwarkentin.com`, to our own pages only.
 `accounts.js` lists its requests, `keys.js` is how pages encrypt what they send,

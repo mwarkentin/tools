@@ -14,5 +14,5 @@ __pycache__/
 # The road reports Worker's local secrets (reports/README.md)
 .dev.vars
 
-# The account Workers' dependencies (trips/ and accounts/)
+# The accounts Worker's dependencies (accounts/)
 node_modules/
