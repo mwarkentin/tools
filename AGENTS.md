@@ -164,6 +164,9 @@ network access.
   own key there: it opens games' too, so it stays in the page's memory.
 - Copy `accounts/keys.js` into a page as it is, between `BEGIN KEYS` and `END
   KEYS`: changing how a key or box is made locks people out.
+- `passkeys.html` explains accounts to people who aren't technical, with a copy of
+  the same code locking pretend trips. When what an account keeps, or how, changes,
+  change what it says too. It makes no real passkeys and sends nothing.
 
 ## APIs that work from the browser
 
