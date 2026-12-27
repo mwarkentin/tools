@@ -12,10 +12,17 @@ compatibility_date = "2026-10-01"
 workers_dev = false
 preview_urls = false
 
+# The account page, and nothing else: the Worker answers /v1/. Its headers are in
+# page/_headers.
+[assets]
+directory = "page"
+html_handling = "auto-trailing-slash"
+run_worker_first = ["/v1/*"]
+
 [vars]
 # The pages that may use it, by site. A site's name is part of how its key is
 # made (keys.js), so never change one.
-SITES = "tools=https://tools.michaelwarkentin.com,games=https://games.michaelwarkentin.com"
+SITES = "tools=https://tools.michaelwarkentin.com,games=https://games.michaelwarkentin.com,account=https://account.michaelwarkentin.com"
 # Whose passkeys these are: the parent of every site here. Never change it:
 # every passkey made for it would stop working.
 RP_ID = "michaelwarkentin.com"

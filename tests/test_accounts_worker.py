@@ -39,12 +39,19 @@ def test_previews_never_share_with_the_real_one():
 
     # A site's name is part of its key, so these are for good, and the same in both.
     def sites(settings):
-        return dict(entry.split("=") for entry in settings["SITES"].split(","))
+        return [tuple(entry.split("=")) for entry in settings["SITES"].split(",")]
 
-    assert sites(real["vars"]) == {"tools": "https://tools.michaelwarkentin.com", "games": "https://games.michaelwarkentin.com"}
-    assert sites(previews["vars"]).keys() == {"tools", "games"}
-    assert all(origin.endswith("-preview.mwarkentin.workers.dev") for origin in sites(previews["vars"]).values())
+    names = ["tools", "games", "account"]
+    assert sites(real["vars"]) == [(name, f"https://{name}.michaelwarkentin.com") for name in names]
+    assert {name for name, _ in sites(previews["vars"])} == set(names)
+    assert all(origin.endswith("-preview.mwarkentin.workers.dev") for _, origin in sites(previews["vars"]))
+    assert real["assets"] == preview["assets"]
     assert (real["vars"]["RP_ID"], previews["vars"]["RP_ID"]) == ("michaelwarkentin.com", "mwarkentin.workers.dev")
+
+
+def test_the_account_page_has_the_same_keys():
+    # Its folder is all that's served, so it can't import the one outside.
+    assert (ACCOUNTS / "page/keys.js").read_text() == (ACCOUNTS / "keys.js").read_text()
 
 
 @pytest.mark.parametrize("filename", ["road-trip-weather.html", "passkeys.html"])

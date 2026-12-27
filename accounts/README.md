@@ -6,12 +6,15 @@ on [tools](https://tools.michaelwarkentin.com) and
 there's no name, email or password. This Worker checks passkeys and keeps each
 site's saved items, which arrive encrypted.
 
-Road trip weather keeps its saved trips here, Letterfield its surveyor, and War
-and Fogbound their records. Wet Paint uses it to let someone signed in share
-more paintings (see Passes). It took the place of a Worker for trips alone, whose accounts didn't come along: that page
-says to make a new one, and the trips on the phone go into it.
+Road trip weather keeps its saved trips here, and in mwarkentin/games so do
+Letterfield (which surveyor you are), War and Fogbound. Wet Paint, there too,
+keeps nothing here, and uses it to let someone signed in share more paintings
+(see Passes). It took the place of a Worker for trips alone, whose accounts
+didn't come along: that page says to make a new one, and the trips on the phone
+go into it.
 
-It answers at `account.michaelwarkentin.com`, to our own pages only.
+It answers at `account.michaelwarkentin.com`, to our own pages only, and serves
+one page there itself, for looking after an account (see The account page).
 `accounts.js` lists its requests, `keys.js` is how pages encrypt what they send,
 and `worker.js` is only the way in, since Cloudflare takes anything else a
 Worker's main file exports for a handler.
@@ -32,8 +35,9 @@ keys is wrapped in ways it can't undo:
 A code never gets here either. The page stretches it (PBKDF2, 600,000 rounds)
 into a name to look it up by and the secret, and sends the name.
 
-So the database holds random ids, public keys, which site an item is for, when
-it changed and how many there are, but not what's in any. It can't bring back an
+So the database holds random ids, public keys, when each passkey was made and last
+used and which app it's in, when each device signed in, which site an item is for,
+when it changed and how many there are, but not what's in any. It can't bring back an
 account whose passkeys, phones and recovery code are all gone.
 
 ## Keeping the sites apart
@@ -55,6 +59,33 @@ a mistake on one site mustn't give away the other's:
   a passkey.
 
 Tools can still read each other's, as can games: they share an origin.
+
+## The account page
+
+`page/` is the page at `account.michaelwarkentin.com`: someone's passkeys, their
+recovery code, where they're signed in, how much each tool and game keeps, and
+deleting it all. Signing in, signing out and syncing stay in each tool and game,
+and so does making an account.
+
+It has an address of its own because it holds the key to the whole account, and
+tools and games can each read what the others on their site keep. So keep it apart:
+
+- **It keeps nothing in the browser.** The session and the key are in the page's
+  memory for ten minutes, or until it's left, and then the passkey is asked for again.
+- **It runs only its own files.** `page/_headers` has a policy that refuses any
+  other script, any request elsewhere, being framed, and text made into markup
+  (`account.js` makes elements, never HTML). No telemetry, analytics or libraries;
+  `no-transform` keeps Cloudflare from adding its own.
+- **It's a site of its own in `SITES`,** `account`, and only that site can ask for
+  what it does: listing what there is, removing a passkey, and signing out other
+  devices. Each needs a passkey or the recovery code used in the last ten minutes.
+- **The last passkey that can open an account can't be removed.** Someone who has
+  lost it uses the recovery code to add another first.
+
+`page/keys.js` is a copy of `keys.js`, since only that folder is served; a test
+checks. Dates and apps are missing for passkeys and devices from before the page.
+An app is known by its AAGUID, which not all give: `APPS` in `account.js` names
+those we're sure of.
 
 ## Rules
 
@@ -127,7 +158,7 @@ and games only:
   request here that changes `accounts/`, whose copy of the site uses it, and goes
   when that closes.
 
-They share a database of test accounts, so a passkey made in one works in the
+Each has the account page too. They share a database of test accounts, so a passkey made in one works in the
 others, and a pull request's migrations reach them all. Passkeys there are for
 `mwarkentin.workers.dev`, so never for the live sites.
 
@@ -135,10 +166,10 @@ others, and a pull request's migrations reach them all. Passkeys there are for
 
 ```sh
 cd accounts && npm ci && npm test   # the Worker, with real signatures, and keys.js
-uv run pytest tests/test_road_trip_weather_account.py   # a page and the Worker together
+uv run pytest tests/test_road_trip_weather_account.py tests/test_account_page.py   # the pages and the Worker together
 ```
 
 `pytest` runs the first too (`tests/test_accounts_worker.py`). `test/serve.js`
-runs the Worker over a database in memory, for the second. Cloudflare's own
+runs the Worker over a database in memory, with the account page, for the second. Cloudflare's own
 runtime can differ from Node: try `npx wrangler@4.151.0 dev` before changing how
 it's put together.

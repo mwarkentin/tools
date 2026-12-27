@@ -10,12 +10,13 @@ import { Phone } from './phone.js';
 
 const ORIGIN = 'https://tools.michaelwarkentin.com';
 const GAMES = 'https://games.michaelwarkentin.com';
+const PAGE = 'https://account.michaelwarkentin.com';
 const RP_ID = 'michaelwarkentin.com';
 let env;
 let time;
 
 beforeEach(() => {
-  env = { DB: fakeD1(), SITES: `tools=${ORIGIN},games=${GAMES}`, RP_ID };
+  env = { DB: fakeD1(), SITES: `tools=${ORIGIN},games=${GAMES},account=${PAGE}`, RP_ID };
   time = Date.UTC(2026, 11, 26, 12);
 });
 
@@ -366,6 +367,114 @@ test("an account's paintings go before it does, whichever way it goes", async (t
   up = 404;
   const { token } = await signUp();
   assert.equal((await post('forget', { what: 'account' }, { token })).status, 200);
+});
+
+test('the account page sees what there is, and nothing in it', async () => {
+  const device = phone();
+  const tools = await signUp(device);
+  await post('sync', { items: [{ id: 'road-trip-weather_a', at: 5, box: 'trip' }, { id: 'road-trip-weather_b', at: 9, box: 'trip' }, { id: 'road-trip-weather_c', at: 20, box: null }] }, { token: tools.token });
+  const made = time;
+  time += 3 * 86400000;
+  device.origin = GAMES;
+  const games = await signIn(device);
+  await post('sync', { items: [{ id: 'war_1a', at: 7, box: 'game' }, { id: 'settings', at: 8, box: 'game' }] }, { token: games.token, origin: GAMES });
+  device.origin = PAGE;
+  const { token } = await signIn(device);
+  const ask = () => post('account', {}, { token, origin: PAGE });
+
+  const { status, headers, sessions, ...rest } = await ask();
+  assert.equal(status, 200);
+  assert.equal(headers.get('Cache-Control'), 'no-store');
+  assert.deepEqual(rest, {
+    made,
+    passkeys: [{ id: device.passkeys[0].id, made, used: time, app: null, opens: true }],
+    recovery: null,
+    kept: [{ site: 'tools', what: 'road-trip-weather', items: 2, at: 9 }, { site: 'games', what: 'settings', items: 1, at: 8 }, { site: 'games', what: 'war', items: 1, at: 7 }],
+  });
+  assert.deepEqual(sessions.map(({ site, made: from, seen }) => [site, from, seen]), [['games', time, time], ['tools', made, made]]);
+  assert.ok(!JSON.stringify(sessions).includes(games.token));
+  // What names a session there is no use as its token.
+  assert.equal((await post('sync', {}, { token: sessions[0].id, origin: GAMES })).status, 401);
+
+  await post('codes', { kind: 'recovery', id: 'saved', box: 'key' }, { token, origin: PAGE });
+  assert.deepEqual((await ask()).recovery, { made: time });
+});
+
+test('knows which app keeps a passkey, if it says', async () => {
+  const APPLE = 'fbfc3007-154e-4ecc-8c0b-6e020557d7bd';
+  const device = phone(PAGE);
+  device.app = APPLE;
+  const { token } = await signUp(device);
+  assert.equal((await post('account', {}, { token, origin: PAGE })).passkeys[0].app, APPLE);
+});
+
+test('only the account page can look after an account, soon after a passkey', async () => {
+  const device = phone();
+  const tools = await signUp(device);
+  const asks = [['account'], ['passkeys/remove', { passkey: device.passkeys[0].id }], ['sessions/end']];
+  for (const [path, body] of asks) {
+    assert.equal((await post(path, body, { token: tools.token })).status, 403, path);
+    assert.equal((await post(path, body, { origin: PAGE })).status, 401, path);
+    assert.equal((await post(path, body, { token: tools.token, origin: PAGE })).status, 401, path);
+  }
+  device.origin = PAGE;
+  const { token } = await signIn(device);
+  time += PROVED + 1;
+  for (const [path, body] of asks) assert.equal((await post(path, body, { token, origin: PAGE })).status, 428, path);
+  // And its sessions don't stay for a year, as a phone's do.
+  time += 86400000;
+  await tidy(env, time);
+  assert.deepEqual(env.DB.raw.prepare('SELECT site FROM sessions').all().map(({ site }) => site), ['tools']);
+});
+
+test('removes a passkey, but never the last that can open the account', async () => {
+  const first = phone(PAGE);
+  const { token } = await signUp(first);
+  const [{ id: lost }] = first.passkeys;
+  const remove = (passkey, by = token) => post('passkeys/remove', { passkey }, { token: by, origin: PAGE });
+  assert.equal((await remove(lost)).status, 409);
+  const blank = phone(PAGE); // signs in, and opens nothing
+  await signUp(blank, { token, wrap: null });
+  assert.equal((await remove(lost)).status, 409);
+  const second = phone(PAGE);
+  await signUp(second, { token });
+
+  const stranger = phone(PAGE);
+  const { token: theirs } = await signUp(stranger);
+  assert.equal((await remove(lost, theirs)).status, 404);
+  assert.equal((await remove('')).status, 400);
+
+  assert.equal((await remove(lost)).status, 200);
+  assert.equal((await signIn(first)).status, 404);
+  assert.equal((await remove(lost)).status, 404);
+  assert.equal((await remove(blank.passkeys[0].id)).status, 200);
+  assert.equal((await remove(second.passkeys[0].id)).status, 409);
+  assert.equal((await signIn(second)).status, 200);
+});
+
+test('signs out one device from the account page, or all of them', async () => {
+  const device = phone();
+  const [one, two] = [await signUp(device), await signIn(device)];
+  const stranger = await signUp();
+  device.origin = GAMES;
+  const three = await signIn(device);
+  await post('codes', { kind: 'join', id: 'adds-one', box: 'x' }, { token: one.token });
+  await post('codes', { kind: 'recovery', id: 'saved', box: 'x' }, { token: one.token });
+  device.origin = PAGE;
+  const { token } = await signIn(device);
+  const works = async ({ token: theirs }, origin = ORIGIN) => (await post('sync', {}, { token: theirs, origin })).status === 200;
+
+  const { sessions } = await post('account', {}, { token, origin: PAGE });
+  assert.equal(sessions.length, 3);
+  const { id } = sessions.find(({ site }) => site === 'games');
+  assert.equal((await post('sessions/end', { session: id }, { token, origin: PAGE })).status, 200);
+  assert.deepEqual([await works(one), await works(two), await works(three, GAMES)], [true, true, false]);
+  assert.equal((await post('sessions/end', { session: 'a b' }, { token, origin: PAGE })).status, 400);
+
+  assert.equal((await post('sessions/end', {}, { token, origin: PAGE })).status, 200);
+  assert.deepEqual([await works(one), await works(two), await works(stranger)], [false, false, true]);
+  assert.equal((await post('codes/use', { id: 'adds-one' })).status, 404); // or it could let one back in
+  assert.equal((await post('account', {}, { token, origin: PAGE })).recovery.made, time);
 });
 
 test('refuses what it should', async () => {

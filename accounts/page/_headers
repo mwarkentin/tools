@@ -1,0 +1,10 @@
+# The page holds the key to a whole account, so it runs nothing but its own
+# files, talks only to its own Worker, and can't be framed. no-transform keeps
+# Cloudflare from adding scripts of its own.
+/*
+  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types 'none'
+  Cache-Control: public, max-age=0, must-revalidate, no-transform
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Resource-Policy: same-origin
+  Referrer-Policy: no-referrer
+  X-Content-Type-Options: nosniff

@@ -128,6 +128,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SITE: ${{ steps.preview.outputs.url }}
           SHA: ${{ github.event.pull_request.head.sha }}
+          ACCOUNTS: ${{ steps.accounts.outputs.needed }}
         run: |
           marker='<!-- preview -->'
           # Links to the tools this pull request changes, by their titles.
@@ -143,6 +144,11 @@ jobs:
             body="$body
 
           Changed here: $tools"
+          fi
+          if [ "$ACCOUNTS" = true ]; then
+            body="$body
+
+          **Account page:** ${SITE/-tools-preview./-accounts-preview.} (test accounts, made in this preview's Road trip weather)"
           fi
           body="$body
 

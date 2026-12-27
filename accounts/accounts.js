@@ -24,6 +24,14 @@
 //       it in, once, for a name that's the same every time for this account and
 //       that thing, and that nobody can work back to the account from.
 //
+// And for the account page alone (page/), whose site is called account:
+//
+//   /v1/account         {}        → {made, passkeys, recovery, sessions, kept} (*)
+//   /v1/passkeys/remove {passkey} → {} (*)
+//       Any but the last that can open the account.
+//   /v1/sessions/end    {session} → {} (*)
+//       Signs out one device from one site, or without a session, all of them.
+//
 // Those that act on an account take its token as `Authorization: Bearer <token>`.
 // Those marked (*) reach past one site, so they need a passkey or the recovery
 // code to have been used in the last few minutes, and answer 428 if not: sign in
@@ -42,6 +50,8 @@ export const KEPT = 365 * DAY; // an account nobody has opened for this long is 
 export const MOST_ITEMS = 300; // for each site
 export const MOST_ROWS = 3000; // with those removed
 const MOST_PASSKEYS = 20;
+const PAGE = 'account'; // the account page's name in SITES
+const NO_APP = '00000000-0000-0000-0000-000000000000'; // from one that doesn't say
 const MOST_BODY = 512 * 1024;
 // What a phone lists a passkey under, for good: it's named as it's made.
 const NAME = 'michaelwarkentin.com';
@@ -117,6 +127,12 @@ function needsProof(session) {
   if (!session.proved) throw new Refused(428, 'use your passkey again first');
 }
 
+// For what no tool or game needs, so that a mistake in one can't reach it.
+function needsPage(site, session) {
+  if (site !== PAGE) throw new Refused(403, 'only the account page can do that');
+  needsProof(session);
+}
+
 // A new session, in place of the one the request came with, if any.
 async function newSession(account, { site, hash, now }, proved) {
   const token = random(32);
@@ -124,7 +140,7 @@ async function newSession(account, { site, hash, now }, proved) {
     token,
     rows: [
       ...(hash ? [['DELETE FROM sessions WHERE hash = ? AND site = ?', hash, site]] : []),
-      ['INSERT INTO sessions (hash, account, site, proved, seen) VALUES (?, ?, ?, ?, ?)', await hashed(token), account, site, proved ? now : 0, now],
+      ['INSERT INTO sessions (hash, account, site, proved, seen, made) VALUES (?, ?, ?, ?, ?, ?)', await hashed(token), account, site, proved ? now : 0, now, now],
     ],
   };
 }
@@ -174,14 +190,15 @@ const routes = {
     const asked = await endCeremony(db, session ? 'add' : 'new', body.ceremony, now);
     if (session && asked.account !== session.account) throw new Refused(403, 'that was for another account');
     if (body.wrap != null && !isBox(body.wrap)) throw new Refused(400, 'expected a wrap');
-    const { registrationInfo: { credential } } = await checked(() => verifyRegistrationResponse({
+    const { registrationInfo: { credential, aaguid } } = await checked(() => verifyRegistrationResponse({
       response: body.credential, expectedChallenge: asked.challenge, expectedOrigin: origin, expectedRPID: env.RP_ID, requireUserVerification: true,
     }));
     const made = session ? null : await newSession(asked.account, { site, now }, true);
     await runAll(db, [
       ...(made ? [['INSERT INTO accounts (id, made, seen) VALUES (?, ?, ?)', asked.account, now, now], ...made.rows] : []),
-      ['INSERT INTO passkeys (id, account, public_key, counter, transports, wrap, made) VALUES (?, ?, ?, ?, ?, ?, ?)',
-        credential.id, asked.account, toBase64url(credential.publicKey), credential.counter, JSON.stringify(credential.transports ?? []), body.wrap ?? null, now],
+      ['INSERT INTO passkeys (id, account, public_key, counter, transports, wrap, made, used, app) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        credential.id, asked.account, toBase64url(credential.publicKey), credential.counter, JSON.stringify(credential.transports ?? []), body.wrap ?? null,
+        now, now, aaguid && aaguid !== NO_APP ? aaguid : null],
     ]);
     return { account: asked.account, ...(made && { token: made.token }) };
   },
@@ -192,6 +209,16 @@ const routes = {
     const done = await db.prepare('UPDATE passkeys SET wrap = ? WHERE id = ? AND account = ? RETURNING id').bind(body.wrap, body.passkey, session.account).first();
     if (!done) throw new Refused(404, 'no such passkey');
     return {};
+  },
+
+  async 'passkeys/remove'({ db, site, session: { account, ...session }, body }) {
+    needsPage(site, session);
+    if (!isText(body.passkey, 1400)) throw new Refused(400, 'expected a passkey');
+    const removed = await db.prepare(`DELETE FROM passkeys WHERE id = ?1 AND account = ?2
+      AND EXISTS (SELECT 1 FROM passkeys WHERE account = ?2 AND id <> ?1 AND wrap IS NOT NULL) RETURNING id`).bind(body.passkey, account).first();
+    if (removed) return {};
+    const known = await db.prepare('SELECT id FROM passkeys WHERE id = ? AND account = ?').bind(body.passkey, account).first();
+    throw known ? new Refused(409, 'no other passkey can open the account') : new Refused(404, 'no such passkey');
   },
 
   async 'sign-in/start'({ db, env, now }) {
@@ -211,7 +238,7 @@ const routes = {
     const { token, rows } = await newSession(passkey.account, { site, hash, now }, true);
     await runAll(db, [
       ...rows,
-      ['UPDATE passkeys SET counter = ? WHERE id = ?', authenticationInfo.newCounter, id],
+      ['UPDATE passkeys SET counter = ?, used = ? WHERE id = ?', authenticationInfo.newCounter, now, id],
       ['UPDATE accounts SET seen = ? WHERE id = ?', now, passkey.account],
     ]);
     return { token, account: passkey.account, wrap: passkey.wrap };
@@ -225,7 +252,7 @@ const routes = {
     const [forSite, expires] = body.kind === 'join' ? [site, now + JOIN] : [null, null];
     await runAll(db, [
       ['DELETE FROM codes WHERE account = ? AND kind = ? AND site IS ?', session.account, body.kind, forSite],
-      ['INSERT INTO codes (id, account, kind, site, box, expires) VALUES (?, ?, ?, ?, ?, ?)', body.id, session.account, body.kind, forSite, body.box, expires],
+      ['INSERT INTO codes (id, account, kind, site, box, expires, made) VALUES (?, ?, ?, ?, ?, ?, ?)', body.id, session.account, body.kind, forSite, body.box, expires, now],
     ]);
     return { expires };
   },
@@ -272,6 +299,40 @@ const routes = {
     ]);
     const [version, changed, passkeys, recovery] = results.slice(-4).map(({ results: rows }) => rows);
     return { at: version[0].v, items: changed, passkeys: passkeys[0].n, recovery: recovery[0].n > 0 };
+  },
+
+  // What there is, never what's in it. A session goes by its hash, which is no
+  // use as a token, and the account page's own aren't listed: they last minutes.
+  async account({ db, site, session: { account, ...session } }) {
+    needsPage(site, session);
+    const [accounts, passkeys, codes, sessions, items] = (await runAll(db, [
+      ['SELECT made FROM accounts WHERE id = ?', account],
+      ['SELECT id, made, used, app, wrap IS NOT NULL AS opens FROM passkeys WHERE account = ? ORDER BY made, id', account],
+      ["SELECT made FROM codes WHERE account = ? AND kind = 'recovery'", account],
+      ['SELECT hash AS id, site, made, seen FROM sessions WHERE account = ? AND site <> ? ORDER BY seen DESC, hash', account, PAGE],
+      // An item's id starts with whose it is.
+      [`SELECT site, substr(id, 1, instr(id || '_', '_') - 1) AS what, COUNT(*) AS items, MAX(at) AS at FROM items
+        WHERE account = ? AND box IS NOT NULL GROUP BY 1, 2 ORDER BY 1 DESC, 2`, account],
+    ])).map(({ results: rows }) => rows);
+    return {
+      made: accounts[0].made,
+      passkeys: passkeys.map((passkey) => ({ ...passkey, opens: Boolean(passkey.opens) })),
+      recovery: codes[0] ?? null,
+      sessions,
+      kept: items,
+    };
+  },
+
+  // All of them takes in codes that would add a phone, but not the page asking.
+  async 'sessions/end'({ db, site, hash, session: { account, ...session }, body }) {
+    needsPage(site, session);
+    if (body.session != null && !isId(body.session)) throw new Refused(400, 'expected a session');
+    if (body.session) await db.prepare('DELETE FROM sessions WHERE hash = ? AND account = ?').bind(body.session, account).run();
+    else await runAll(db, [
+      ['DELETE FROM sessions WHERE account = ? AND hash <> ?', account, hash],
+      ["DELETE FROM codes WHERE account = ? AND kind = 'join'", account],
+    ]);
+    return {};
   },
 
   async 'sign-out'({ db, hash }) {
@@ -366,6 +427,7 @@ export async function tidy(env, now = Date.now()) {
   await runAll(env.DB, [
     ...['challenges', 'codes'].map((table) => [`DELETE FROM ${table} WHERE expires < ?`, now]),
     ['DELETE FROM sessions WHERE seen < ?', now - KEPT],
+    ['DELETE FROM sessions WHERE site = ? AND seen < ?', PAGE, now - DAY],
   ]);
   // A few each day. Any whose paintings can't be deleted now wait for tomorrow.
   const { results } = await env.DB.prepare('SELECT id FROM accounts WHERE seen < ? ORDER BY seen LIMIT 40').bind(now - KEPT).all();
