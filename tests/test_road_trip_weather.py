@@ -190,6 +190,7 @@ def test_the_buttons_line_up_on_a_phone(page: Page, site_url, requests):
 
     # Not until nearer the time.
     reopen(page, site_url + leaving(trip(TORONTO, MONTREAL), "2026-12-23T14:00:00Z"))
+    expect(page.locator("#headline")).to_be_visible()  # or nothing's drawn yet, and every button is hidden
     expect(page.locator("#leave")).to_be_hidden()
     assert rows() == [["Save this trip"], ["Copy link", "Plan next leg"]]
 
