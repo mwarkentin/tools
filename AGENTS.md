@@ -37,8 +37,10 @@ Cloudflare Worker with only static assets (`site/`, see `site/README.md`).
   which keeps the 511 sites' keys and fetches them on a schedule. See
   `reports/README.md`.
 - `accounts/`: the Worker for one passkey account across tools and games. It
-  keeps what each site saves, encrypted on people's devices: so far, Road trip
-  weather's saved trips. It's the only part of the repo with npm dependencies.
+  keeps what each site saves, encrypted on people's devices: Road trip weather's
+  saved trips, and what three games keep. It also serves the account page at
+  account.michaelwarkentin.com (`accounts/page/`), which isn't a tool and has
+  stricter rules. It's the only part of the repo with npm dependencies.
   See `accounts/README.md`.
 - `preview/`: the Worker that serves each pull request's preview of the site.
   The Preview workflow comments with its link; see Previews in
@@ -162,6 +164,9 @@ network access.
   code or a key reaches it. Tools' key and token are in `localStorage`, like the
   trips themselves, so any tool here could read them. Never keep the account's
   own key there: it opens games' too, so it stays in the page's memory.
+- The account page (`accounts/page/`) does hold that key, for ten minutes, in
+  memory. Never have it keep anything in the browser, load or send anything
+  elsewhere, or loosen `_headers`. `tests/test_account_page.py` checks.
 - Copy `accounts/keys.js` into a page as it is, between `BEGIN KEYS` and `END
   KEYS`: changing how a key or box is made locks people out.
 - `passkeys.html` explains accounts to people who aren't technical, with a copy of
