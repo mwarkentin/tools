@@ -384,8 +384,14 @@ def test_a_phone_added_with_a_code_gets_the_trips_and_not_the_account(phone, ser
     later(second)
     expect(second.locator(SAVED)).to_have_count(1)
 
-    # The recovery code, on a phone that's signed in already, opens the rest.
+    # The recovery code, on a phone that's signed in already, opens the rest. The
+    # page checking in, as it does each minute, leaves what's been typed alone.
+    checked = body.locator("p").first.inner_text()
     second.fill("#code", recovery)
+    second.clock.run_for(2 * 60000)
+    expect(body.locator("p").first).not_to_have_text(checked)
+    expect(second.locator("#code")).to_have_value(recovery)
+    expect(second.locator("#code")).to_be_focused()
     act(second, "Use code")
     act(second, "Make a passkey")
     finish_passkey(second)

@@ -2629,7 +2629,7 @@ const PREVIEW = location.hostname.match(/^pr-\d+-tools-preview\.(.+\.workers\.de
 const ACCOUNTS_URL = PREVIEW ? `https://main-accounts-preview.${PREVIEW[1]}` : 'https://account.michaelwarkentin.com';
 const SITE = 'tools';
 const ACCOUNT_KEY = `${STORAGE_KEY}:site-account`;
-// The account from before games could share it, kept by another Worker (trips/).
+// The account from before games could share it, kept by a Worker that's gone.
 const OLD_ACCOUNT_KEY = `${STORAGE_KEY}:account`;
 const ITEM = `${STORAGE_KEY}_`; // what trips' names start with there, among other tools' items
 const CODE_LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // none that look like another
@@ -2909,6 +2909,7 @@ function drawAccount() {
   const codeRow = (label = '') => `<div class="code-row"><input id="code" ${label && `aria-label="${label}"`} autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD-EFGH-JKMN">${button('use-code', 'Use code')}</div>`;
   const finish = `<p>Use your passkey once more to finish setting it up.</p>${button('finish', 'Finish setting up', 'go')}`;
   let html;
+  let state = '';
   if (!mine && unfinished) html = `<div class="job">${finish}</div>`;
   else if (!mine) {
     let old = false;
@@ -2925,8 +2926,8 @@ function drawAccount() {
       ${codeRow()}
       <p class="note">Trips are encrypted on your phone before they're sent, so nobody else can read them, the server included. Where you are is never sent.</p>`;
   } else {
-    const state = mine.failed ? "Your latest changes aren't saved to your account yet. This page will keep trying." : mine.synced ? `Your trips are saved to your account, last checked at ${clock(mine.synced, HERE_ZONE)}.` : 'Getting your trips…';
-    html = `<p>${state}</p>`;
+    state = mine.failed ? "Your latest changes aren't saved to your account yet. This page will keep trying." : mine.synced ? `Your trips are saved to your account, last checked at ${clock(mine.synced, HERE_ZONE)}.` : 'Getting your trips…';
+    html = '<p id="account-state"></p>';
     if (shownCode) {
       html += `<div class="shown-code"><p>${shownCode.kind === 'join'
         ? `On the other phone, open Road trip weather, tap the person at the top, and enter this. It works once, until ${clock(shownCode.expires / 1000, HERE_ZONE)}.`
@@ -2950,6 +2951,9 @@ function drawAccount() {
     }
   }
   if ($('account-body').dataset.shown !== html) $('account-body').innerHTML = $('account-body').dataset.shown = html;
+  // By itself, since it changes every minute, and drawing the rest again would
+  // lose a code that's being typed.
+  if ($('account-state')) $('account-state').textContent = state;
   $('account-news').textContent = accountNews;
 }
 
