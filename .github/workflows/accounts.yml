@@ -1,0 +1,77 @@
+name: Deploy accounts
+
+# The accounts Worker (accounts/wrangler.toml): one passkey account for tools and
+# games, keeping what each saves, encrypted on people's devices. This applies
+# its database's migrations and runs `wrangler deploy` there on every push to
+# main that changes accounts/, and by hand. Then it does the same for the test
+# copy that's always there for previews (accounts/wrangler.preview.toml).
+#
+# It runs once mwarkentin/infra (accounts.tf) has made the databases and set
+# their ids as variables. See accounts/README.md.
+
+on:
+  push:
+    branches: [main]
+    paths: ['accounts/**', '.github/workflows/accounts.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: accounts
+  cancel-in-progress: false
+
+env:
+  WRANGLER_SEND_METRICS: 'false'
+
+jobs:
+  deploy:
+    if: vars.CLOUDFLARE_ACCOUNT_ID != '' && vars.ACCOUNTS_DB_ID != ''
+    runs-on: ubuntu-latest
+    environment: accounts
+    env:
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      ACCOUNTS_DB_ID: ${{ vars.ACCOUNTS_DB_ID }}
+    defaults:
+      run:
+        working-directory: accounts
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - name: Test
+        run: npm test
+      - name: Use the database infra made
+        run: sed -i "s/^database_id = \"ACCOUNTS_DB_ID\"$/database_id = \"$ACCOUNTS_DB_ID\"/" wrangler.toml && grep -q "^database_id = \"$ACCOUNTS_DB_ID\"$" wrangler.toml
+      - name: Apply database migrations
+        run: npx --yes wrangler@4.151.0 d1 migrations apply accounts --remote
+      - name: Deploy
+        run: npx --yes wrangler@4.151.0 deploy --message "$(git log -1 --format='%h %s' | cut -c1-100)"
+
+  test-copy:
+    needs: deploy
+    if: vars.ACCOUNTS_PREVIEWS_DB_ID != ''
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      DB_ID: ${{ vars.ACCOUNTS_PREVIEWS_DB_ID }}
+    defaults:
+      run:
+        working-directory: accounts
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - name: Use the test database infra made
+        run: sed -i "s/^database_id = \"ACCOUNTS_PREVIEWS_DB_ID\"$/database_id = \"$DB_ID\"/" wrangler.preview.toml && ! grep -q '"ACCOUNTS_PREVIEWS_DB_ID"' wrangler.preview.toml
+      - name: Apply database migrations
+        run: npx --yes wrangler@4.151.0 d1 migrations apply accounts-previews --remote --config wrangler.preview.toml
+      - name: Create or update the test copy
+        run: npx --yes wrangler@4.151.0 preview --config wrangler.preview.toml --name main --message "$(git log -1 --format='%h %s' | cut -c1-100)"

@@ -1,0 +1,50 @@
+# One account for tools and games: a Worker that checks people's passkeys and
+# keeps what each site saves for them, encrypted before it gets here. The
+# "Deploy accounts" workflow (.github/workflows/accounts.yml) runs `wrangler
+# deploy` here. See accounts/README.md.
+#
+# Its address, account.michaelwarkentin.com, is a custom domain made in
+# mwarkentin/infra (worker_domains.tf), so this file declares no `routes`:
+# wrangler would then own the Worker's domains and drop it.
+name = "accounts"
+main = "worker.js"
+compatibility_date = "2026-10-01"
+workers_dev = false
+preview_urls = false
+
+[vars]
+# The pages that may use it, by site. A site's name is part of how its key is
+# made (keys.js), so never change one.
+SITES = "tools=https://tools.michaelwarkentin.com,games=https://games.michaelwarkentin.com"
+# Whose passkeys these are: the parent of every site here. Never change it:
+# every passkey made for it would stop working.
+RP_ID = "michaelwarkentin.com"
+
+# Once a day: codes that have run out, and accounts nobody has opened for a year.
+[triggers]
+crons = ["23 9 * * *"]
+
+# Made in mwarkentin/infra (accounts.tf), which hands its id to this repo as the
+# ACCOUNTS_DB_ID Actions variable; the workflow puts it in place of the
+# placeholder.
+[[d1_databases]]
+binding = "DB"
+database_name = "accounts"
+database_id = "ACCOUNTS_DB_ID"
+
+# Requests from one address, counted by Cloudflare. Each namespace_id is unique
+# in the account: the games use 73xx and 74xx, and trips/ 7501 and 7511.
+[[ratelimits]]
+name = "LIMIT"
+namespace_id = "7601"
+
+  [ratelimits.simple]
+  limit = 60
+  period = 60
+
+[observability]
+enabled = true
+
+# Invocation logs would record every request's headers, addresses and tokens included.
+[observability.logs]
+invocation_logs = false
