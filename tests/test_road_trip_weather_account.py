@@ -91,6 +91,9 @@ def phone(browser: Browser, site_url, server):
 
     yield make
     for context in contexts:
+        # A page can still be syncing as its test ends, and a reply to one that's
+        # closed would fail whichever test comes next.
+        context.unroute_all(behavior="ignoreErrors")
         context.close()
 
 

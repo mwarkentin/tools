@@ -30,7 +30,7 @@ export class Phone {
     const { x, y } = publicKey.export({ format: 'jwk' });
     const id = randomBytes(20);
     const key = cbor(new Map([[1, 2], [3, -7], [-1, 1], [-2, Buffer.from(x, 'base64url')], [-3, Buffer.from(y, 'base64url')]]));
-    const data = Buffer.concat([sha256(this.rpId), Buffer.from([0x5d]), Buffer.alloc(4), Buffer.alloc(16), Buffer.from([0, id.length]), id, key]);
+    const data = Buffer.concat([sha256(this.rpId), Buffer.from([0x5d]), Buffer.alloc(4), Buffer.from((this.app ?? '').replaceAll('-', '').padEnd(32, '0'), 'hex'), Buffer.from([0, id.length]), id, key]);
     this.passkeys.push({ id: id.toString('base64url'), user: options.user.id, privateKey });
     return {
       id: id.toString('base64url'), rawId: id.toString('base64url'), type: 'public-key', clientExtensionResults: {}, authenticatorAttachment: 'platform',
