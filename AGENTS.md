@@ -38,10 +38,8 @@ Cloudflare Worker with only static assets (`site/`, see `site/README.md`).
   `reports/README.md`.
 - `accounts/`: the Worker for one passkey account across tools and games. It
   keeps what each site saves, encrypted on people's devices: so far, Road trip
-  weather's saved trips. See `accounts/README.md`.
-- `trips/`: the Worker that kept saved trips before `accounts/`. Nothing uses it
-  now, and it goes once everyone's trips have moved. These two are the only
-  parts of the repo with npm dependencies.
+  weather's saved trips. It's the only part of the repo with npm dependencies.
+  See `accounts/README.md`.
 - `preview/`: the Worker that serves each pull request's preview of the site.
   The Preview workflow comments with its link; see Previews in
   `site/README.md`.

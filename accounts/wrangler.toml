@@ -33,7 +33,7 @@ database_name = "accounts"
 database_id = "ACCOUNTS_DB_ID"
 
 # Requests from one address, counted by Cloudflare. Each namespace_id is unique
-# in the account: the games use 73xx and 74xx, and trips/ 7501 and 7511.
+# in the account: the games use 73xx and 74xx.
 [[ratelimits]]
 name = "LIMIT"
 namespace_id = "7601"
