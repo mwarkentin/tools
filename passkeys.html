@@ -1,0 +1,839 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="See how passkeys work by making a pretend one, trying to break in, and watching this site lock up what it saves.">
+<title>How passkeys work</title>
+<style>
+  /* Red is what stays on your phone, and blue is what a website gets, all the way down. */
+  :root {
+    color-scheme: light dark;
+    --bg: #ffffff;
+    --fg: #131b33;
+    --muted: #525d78;
+    --border: #ccd4e4;
+    --blue: #1746c7;
+    --blue-soft: #e9effd;
+    --red: #c93215;
+    --red-soft: #fdece7;
+    --good: #0f6b47;
+    --field: #1746c7;
+    --focus: #1746c7;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1420;
+      --fg: #e9edf7;
+      --muted: #a5b0c8;
+      --border: #35415e;
+      --blue: #93b3ff;
+      --blue-soft: #1a2543;
+      --red: #ff8a6b;
+      --red-soft: #381e1b;
+      --good: #67d1a1;
+      --field: #17337f;
+      --focus: #93b3ff;
+    }
+  }
+  .night {
+    --bg: #0b1024;
+    --fg: #eef1fa;
+    --muted: #b1bbd3;
+    --border: #3a4668;
+    --blue: #93b3ff;
+    --blue-soft: #1b2750;
+    --red: #ff8a6b;
+    --red-soft: #3b1f22;
+    --good: #67d1a1;
+    --focus: #ffffff;
+  }
+  * { box-sizing: border-box; min-width: 0; }
+  [hidden] { display: none !important; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font: 17px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  h1, h2, h3, p, ol, ul, dl, dd, figure, fieldset { margin: 0; padding: 0; }
+  h1 { font-size: clamp(2.3rem, 7vw, 3.6rem); line-height: 1.04; letter-spacing: -0.02em; text-wrap: balance; }
+  h2 { font-size: clamp(1.6rem, 4.4vw, 2.2rem); line-height: 1.12; letter-spacing: -0.01em; text-wrap: balance; }
+  h3 { font-size: 1.05rem; line-height: 1.3; }
+  ol, ul { list-style: none; }
+  a { color: var(--blue); text-underline-offset: 0.15em; }
+  svg { display: block; }
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+  code, .digits { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.86em; overflow-wrap: anywhere; }
+
+  .band { padding: clamp(2.5rem, 6vw, 4.5rem) 16px; background: var(--bg); color: var(--fg); }
+  .band > * { max-width: 62rem; margin-inline: auto; }
+  .tint { background: var(--blue-soft); }
+  .text { display: grid; gap: 0.9rem; }
+  .text > * { max-width: 40rem; }
+  .text + .demo, .demo + .text, .text + .routes, .text + table, .routes + .demo { margin-top: 1.75rem; }
+  .note { color: var(--muted); font-size: 0.94rem; }
+
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+  /* The top */
+  .top { --fg: #ffffff; --bg: var(--field); --focus: #ffffff; padding-block: clamp(1.75rem, 4vw, 3.5rem) 1.25rem; overflow: hidden; }
+  .top a { color: inherit; }
+  .top .hero { display: grid; gap: 1.5rem; align-items: center; }
+  .top .lede { margin-top: 1rem; font-size: 1.15rem; max-width: 34rem; }
+  .top nav { margin-top: 1.4rem; }
+  .top nav ul { display: flex; flex-wrap: wrap; gap: 0.2rem 1.2rem; }
+  .top nav a { display: inline-block; padding-block: 0.45rem; }
+  .art { width: 100%; max-width: 34rem; margin-inline: auto; }
+  @media (min-width: 52rem) { .top .hero { grid-template-columns: 1.05fr 1fr; gap: 2.5rem; } }
+
+  /* Buttons */
+  .acts { display: flex; flex-wrap: wrap; gap: 0.6rem; }
+  .act { min-height: 46px; padding: 0.5rem 1.1rem; border: 2px solid var(--blue); border-radius: 8px; background: none; color: var(--blue); font-weight: 600; line-height: 1.25; }
+  .act.go { background: var(--field); border-color: var(--field); color: #ffffff; }
+  .act:hover { text-decoration: underline; text-underline-offset: 0.2em; }
+
+  /* Demos: a phone, what's in the post, and a website */
+  .demo { display: grid; gap: 1.1rem; }
+  .trio { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
+  .phone, .site { display: grid; align-content: start; gap: 0.6rem; }
+  .phone { padding: 1.7rem 0.85rem 1rem; border: 3px solid var(--fg); border-radius: 26px; background: var(--red-soft); position: relative; }
+  .phone::before { content: ""; position: absolute; top: 0.65rem; left: 50%; width: 3.2rem; height: 6px; margin-left: -1.6rem; border-radius: 3px; background: var(--fg); }
+  .site { padding: 0 0.85rem 1rem; border: 3px solid var(--blue); border-radius: 12px; background: var(--blue-soft); }
+  .tint .site, .tint .phone { background: var(--bg); }
+  .site::before { content: ""; height: 1.5rem; margin: 0 -0.85rem; border-bottom: 3px solid var(--blue); background: radial-gradient(circle at 14px 50%, var(--blue) 4px, #0000 4.5px), radial-gradient(circle at 30px 50%, var(--blue) 4px, #0000 4.5px), radial-gradient(circle at 46px 50%, var(--blue) 4px, #0000 4.5px); }
+  .phone h3, .site h3 { text-align: center; }
+  .mark { width: 100%; max-width: 6.6rem; margin-inline: auto; }
+  .red { color: var(--red); }
+  .blue { color: var(--blue); }
+  .good { color: var(--good); }
+  .under { font-size: 0.9rem; line-height: 1.4; text-align: center; }
+  .pair { display: flex; justify-content: center; gap: 0.5rem; }
+  .pair > div { flex: 0 1 8rem; }
+  .gap { width: 100%; max-width: 6.6rem; aspect-ratio: 1; margin-inline: auto; border: 2px dashed currentColor; border-radius: 50%; opacity: 0.45; }
+
+  /* Airmail, for whatever crosses over */
+  .slip {
+    grid-column: 1 / -1; grid-row: 2; align-self: center; min-height: 9rem; padding: 0.7rem; display: grid; align-content: center; justify-items: center; gap: 0.5rem;
+    border: 9px solid; border-image: repeating-linear-gradient(135deg, var(--red) 0 12px, var(--bg) 12px 24px, var(--blue) 24px 36px, var(--bg) 36px 48px) 9;
+    background: var(--bg); text-align: center;
+  }
+  .slip .way { font-size: 0.9rem; color: var(--muted); }
+  .slip .words { font-size: 1.2rem; font-weight: 700; line-height: 1.2; }
+  .slip .mark { width: 4.6rem; }
+  .slip .note-row { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 0.5rem 1rem; }
+  .slip .stamped { transform: rotate(-9deg); }
+  @media (min-width: 46rem) {
+    .trio { grid-template-columns: 1fr 1.05fr 1fr; gap: 1.1rem; }
+    .slip { grid-column: 2; grid-row: 1; min-height: 11.5rem; }
+    .mark, .gap { max-width: 8rem; }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .slip.to-site > * { animation: to-site 0.5s ease-out; }
+    .slip.to-phone > * { animation: to-phone 0.5s ease-out; }
+    .fresh { animation: fresh 0.9s ease-out; }
+    @keyframes to-site { from { translate: -3rem 0; opacity: 0; } }
+    @keyframes to-phone { from { translate: 3rem 0; opacity: 0; } }
+    @keyframes fresh { from { background: var(--border); } }
+  }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+
+  .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.4rem; font-size: 0.94rem; line-height: 1.3; color: var(--muted); }
+  .steps li { padding-top: 0.5rem; border-top: 5px solid var(--border); }
+  .steps .past { border-color: var(--blue); }
+  .steps [aria-current] { border-color: var(--red); color: var(--fg); font-weight: 700; }
+  .say { min-height: 6.2em; max-width: 40rem; }
+  @media (min-width: 46rem) { .say { min-height: 4.7em; } }
+
+  details { border-top: 1px solid var(--border); }
+  details:last-child { border-bottom: 1px solid var(--border); }
+  summary { padding: 0.8rem 0; cursor: pointer; font-weight: 600; }
+  details > :not(summary) { max-width: 40rem; padding-bottom: 1rem; }
+  .facts { display: grid; gap: 0.7rem; }
+  .facts dt { font-weight: 600; }
+  .facts dd { color: var(--muted); }
+
+  /* Breaking in */
+  fieldset { border: 0; }
+  legend { padding: 0; font-weight: 600; margin-bottom: 0.7rem; }
+  .picks { display: flex; flex-wrap: wrap; gap: 0.55rem; }
+  .picks label { display: flex; align-items: center; gap: 0.5rem; min-height: 46px; padding: 0.45rem 0.95rem 0.45rem 0.75rem; border: 2px solid var(--border); border-radius: 8px; line-height: 1.25; cursor: pointer; }
+  .picks input { flex: none; width: 1.15rem; height: 1.15rem; margin: 0; accent-color: var(--red); }
+  .picks label:has(:checked) { border-color: var(--red); background: var(--red-soft); font-weight: 600; }
+  .picks label:has(:focus-visible) { outline: 3px solid var(--focus); outline-offset: 3px; }
+  .bars { display: grid; gap: 0.6rem; max-width: 40rem; }
+  .bar { display: flex; align-items: center; gap: 0.6rem; min-height: 48px; padding: 0.4rem 1rem; border: 2px solid var(--border); border-radius: 24px; background: #ffffff; color: #131b33; font-size: 1.05rem; text-align: left; overflow-wrap: anywhere; }
+  .bar svg { flex: none; width: 16px; height: 16px; }
+  .versus { display: grid; gap: 1.4rem 2.5rem; }
+  .versus > div { display: grid; align-content: start; gap: 0.35rem; }
+  .verdict { font-size: 1.7rem; font-weight: 700; line-height: 1.15; }
+  @media (min-width: 46rem) { .versus { grid-template-columns: 1fr 1fr; } }
+
+  /* Two routes */
+  .routes { display: grid; gap: 1.1rem; }
+  .route { display: grid; grid-template-columns: 1fr 1.25fr 1fr; align-items: stretch; gap: 1.6rem; }
+  .route h3 { grid-column: 1 / -1; margin-bottom: -1.1rem; }
+  .route span { position: relative; display: grid; place-items: center; padding: 0.6rem 0.4rem; border: 2px solid currentColor; border-radius: 8px; font-size: 0.94rem; line-height: 1.25; text-align: center; }
+  .route span + span::before { content: ""; position: absolute; right: calc(100% + 4px); top: 50%; width: 1.1rem; height: 0.8rem; margin-top: -0.4rem; background: currentColor; clip-path: polygon(0 38%, 55% 38%, 55% 0, 100% 50%, 55% 100%, 55% 62%, 0 62%); }
+
+  /* The lockbox */
+  .lock { display: grid; gap: 0.9rem; }
+  @media (min-width: 56rem) { .lock { grid-template-columns: 1fr 1.15fr 1fr; gap: 1.1rem; } }
+  .trip { display: grid; gap: 0.25rem; }
+  .trip label { font-size: 0.9rem; font-weight: 600; }
+  .trip input { width: 100%; min-height: 44px; padding: 0.45rem 0.65rem; border: 2px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--fg); font-size: 16px; }
+  .trip p { font-size: 0.9rem; color: var(--muted); }
+  .drawer { display: grid; gap: 0.2rem; padding: 0.6rem 0.7rem; border: 2px solid var(--blue); border-radius: 8px; background: var(--bg); font-size: 0.9rem; }
+  .drawer .digits { min-height: 7.6em; line-height: 1.45; color: var(--muted); }
+  .phone .act, .site .act { width: 100%; }
+
+  /* One passkey, two sites */
+  .tree { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem 0.75rem; max-width: 46rem; }
+  .tree > .root { grid-column: 1 / -1; justify-self: center; width: 100%; padding: 0.7rem 1rem; border: 3px solid var(--red); border-radius: 10px; background: var(--bg); text-align: center; line-height: 1.35; position: relative; }
+  .tree .root + .root::before, .tree .leaf::before { content: ""; position: absolute; left: 50%; bottom: calc(100% + 3px); width: 3px; height: 1.5rem; margin-left: -1.5px; background: var(--red); }
+  .tree .leaf::before { bottom: 100%; }
+  .tree small { display: block; font-size: 0.9rem; color: var(--muted); }
+  .tree .leaf { position: relative; }
+  .tree .leaf label { height: 100%; background: var(--bg); }
+  .tree .none { grid-column: 1 / -1; }
+  .tree .none label { background: var(--bg); }
+  #key-says { margin-top: 1rem; min-height: 4.7em; }
+  @media (min-width: 56rem) { .beside { grid-template-columns: 1fr 1fr; gap: 2.5rem; align-items: start; } .beside .boxes { margin-top: 2.35rem; } }
+  .boxes { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; max-width: 46rem; }
+  .box { display: grid; align-content: start; gap: 0.5rem; padding: 0.9rem; border: 3px solid var(--border); border-radius: 10px; background: var(--bg); min-height: 15.5rem; }
+  .box.open { border-color: var(--good); }
+  .box svg { width: 100%; height: 4.2rem; }
+  .box .state { font-weight: 700; }
+  .box p { font-size: 0.94rem; line-height: 1.4; overflow-wrap: anywhere; }
+
+  #phone-b:focus { outline: none; }
+
+  /* Why here */
+  table { width: 100%; border-collapse: collapse; line-height: 1.4; }
+  th, td { padding: 0.65rem 0.8rem 0.65rem 0; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+  tbody th { font-weight: 600; width: 26%; }
+  td:last-child, thead th:last-child { padding: 0.65rem 0.8rem; background: var(--blue-soft); }
+  @media (max-width: 30rem) { table { font-size: 0.92rem; } }
+  .cols { display: grid; gap: 1.75rem 2.5rem; margin-top: 2.25rem; }
+  .cols > div { display: grid; align-content: start; gap: 0.7rem; }
+  .cols li { padding-left: 1.2rem; position: relative; }
+  .cols li::before { content: ""; position: absolute; left: 0; top: 0.55em; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--blue); }
+  .cols .cost li::before { background: var(--red); }
+  @media (min-width: 46rem) { .cols { grid-template-columns: 1fr 1fr; } }
+  .asked { margin-top: 1.25rem; }
+
+  .end { --fg: #ffffff; --bg: var(--field); --focus: #ffffff; }
+  .end a { color: inherit; font-weight: 600; }
+  .end .cols { margin-top: 1.5rem; }
+  body > footer { margin-top: 0 !important; }
+</style>
+</head>
+<body>
+<main>
+  <header class="band top">
+    <div class="hero">
+      <div>
+        <h1>How passkeys work</h1>
+        <p class="lede">A passkey signs you in with no password. Your phone keeps a secret, and can prove it has it without ever giving it away. Make a pretend one below, try to break in, then see how <a href="/road-trip-weather">Road trip weather</a> and <a href="https://games.michaelwarkentin.com/letterfield">Letterfield</a> use one to put your things on every device you own.</p>
+        <nav aria-label="On this page">
+          <ul>
+            <li><a href="#sign-in">Sign in</a></li>
+            <li><a href="#break-in">Break in</a></li>
+            <li><a href="#lock-up">Lock up your things</a></li>
+            <li><a href="#two-sites">One passkey, two sites</a></li>
+            <li><a href="#why-here">Why here</a></li>
+            <li><a href="#questions">Questions</a></li>
+          </ul>
+        </nav>
+      </div>
+      <svg class="art" viewBox="0 0 560 400" role="img" aria-label="A phone stamps a letter and posts it to a website, which has a picture of the same stamp’s mark to compare it with.">
+        <defs>
+          <pattern id="airmail" width="48" height="48" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path fill="#fff" d="M0 0h48v48H0z"/><path fill="#dd4322" d="M0 0h12v48H0z"/><path fill="#2f62e6" d="M24 0h12v48H24z"/></pattern>
+        </defs>
+        <path d="M150 330C240 420 380 400 440 300" fill="none" stroke="#fff" stroke-width="3" stroke-dasharray="3 12" stroke-linecap="round" opacity="0.7"/>
+        <g transform="translate(330 26)">
+          <path d="M12 14h206a12 12 0 0 1 12 12v184a12 12 0 0 1-12 12H12z" fill="#0b2673"/>
+          <rect width="218" height="208" rx="12" fill="#e9effd"/>
+          <path d="M12 0h194a12 12 0 0 1 12 12v26H0V12A12 12 0 0 1 12 0z" fill="#a9c0fb"/>
+          <circle cx="19" cy="19" r="6" fill="#1746c7"/><circle cx="38" cy="19" r="6" fill="#1746c7"/><circle cx="57" cy="19" r="6" fill="#1746c7"/>
+          <rect x="74" y="10" width="130" height="18" rx="9" fill="#fff"/>
+          <svg x="44" y="54" width="130" height="130" viewBox="-50 -50 100 100" color="#1746c7" data-art></svg>
+        </g>
+        <g transform="rotate(-7 110 230)">
+          <rect x="42" y="52" width="164" height="318" rx="28" fill="#0b2673"/>
+          <rect x="30" y="40" width="164" height="318" rx="28" fill="#0c1330"/>
+          <path d="M30 68a28 28 0 0 1 28-28h10v318H58a28 28 0 0 1-28-28z" fill="#26315c"/>
+          <rect x="40" y="50" width="144" height="298" rx="19" fill="#fdece7"/>
+          <rect x="90" y="60" width="44" height="9" rx="4.5" fill="#0c1330"/>
+          <svg x="54" y="112" width="116" height="116" viewBox="-50 -50 100 100" color="#c93215" data-art></svg>
+          <rect x="62" y="256" width="100" height="34" rx="17" fill="#c93215"/><path d="M96 273l9 9 17-18" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+          <rect x="86" y="332" width="52" height="5" rx="2.5" fill="#0c1330"/>
+        </g>
+        <g transform="rotate(5 330 270)">
+          <rect x="226" y="208" width="236" height="150" rx="4" fill="#0b2673"/>
+          <rect x="216" y="198" width="236" height="150" rx="4" fill="url(#airmail)"/>
+          <rect x="228" y="210" width="212" height="126" fill="#fff"/>
+          <path d="M246 244h84M246 266h64M246 288h74" stroke="#b9c3da" stroke-width="7" stroke-linecap="round"/>
+          <svg x="336" y="222" width="96" height="96" viewBox="-50 -50 100 100" color="#c93215" data-art></svg>
+        </g>
+      </svg>
+    </div>
+  </header>
+
+  <section class="band" id="sign-in" aria-labelledby="sign-in-title">
+    <div class="text">
+      <h2 id="sign-in-title">Think of a stamp nobody can copy</h2>
+      <p>A password is something you tell a website, so anyone who overhears it can say it too. A passkey is more like a rubber stamp that’s locked inside your phone. The website only ever sees the marks it makes.</p>
+      <p class="note">It’s all pretend: nothing here makes a real passkey or sends anything. The sums behind it are the real ones, done in your browser.</p>
+    </div>
+    <div class="demo">
+      <ol class="steps" id="steps">
+        <li>Make a passkey</li><li>Get a note</li><li>Stamp it</li><li>Check it</li>
+      </ol>
+      <div class="trio">
+        <div class="phone"><h3 id="phone-name">Your phone</h3><div id="phone-holds"></div></div>
+        <div class="slip" id="slip"></div>
+        <div class="site"><h3>The website</h3><div id="site-holds"></div></div>
+      </div>
+      <p class="say" id="say" role="status"></p>
+      <div class="acts" id="sign-in-acts">
+        <button type="button" class="act go"></button>
+        <button type="button" class="act" hidden></button>
+        <button type="button" class="act" hidden></button>
+      </div>
+      <details>
+        <summary>See the real numbers</summary>
+        <dl class="facts" id="numbers"></dl>
+      </details>
+    </div>
+  </section>
+
+  <section class="band night" id="break-in" aria-labelledby="break-in-title">
+    <div class="text">
+      <h2 id="break-in-title">Now try to break in</h2>
+      <p>You’re the thief. Here’s how each trick goes against someone with a password, and against someone with a passkey.</p>
+    </div>
+    <div class="demo">
+      <fieldset>
+        <legend>Pick a trick</legend>
+        <div class="picks" id="tricks">
+          <label><input type="radio" name="trick" value="fake" checked> Build a fake website</label>
+          <label><input type="radio" name="trick" value="reuse"> Try a password leaked elsewhere</label>
+          <label><input type="radio" name="trick" value="database"> Steal the website’s records</label>
+          <label><input type="radio" name="trick" value="replay"> Copy a sign-in and use it again</label>
+          <label><input type="radio" name="trick" value="phone"> Take their phone</label>
+        </div>
+      </fieldset>
+      <div class="demo" id="quiz">
+        <p>One of these bank websites is yours, and one is a copy. Which would you sign in to?</p>
+        <div class="bars">
+          <button type="button" class="bar" data-bank="fake"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 7h10v8H3zM5 7V5a3 3 0 0 1 6 0v2" fill="none" stroke="currentColor" stroke-width="2"/></svg>rnaplebank.example</button>
+          <button type="button" class="bar" data-bank="real"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 7h10v8H3zM5 7V5a3 3 0 0 1 6 0v2" fill="none" stroke="currentColor" stroke-width="2"/></svg>maplebank.example</button>
+        </div>
+        <p id="quiz-says" role="status"></p>
+      </div>
+      <div class="versus" id="versus" aria-live="polite">
+        <div><h3>With a password</h3><p class="verdict" id="password-verdict"></p><p id="password-why"></p></div>
+        <div><h3>With a passkey</h3><p class="verdict" id="passkey-verdict"></p><p id="passkey-why"></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" id="lock-up" aria-labelledby="lock-up-title">
+    <div class="text">
+      <h2 id="lock-up-title">It can lock up what you save, too</h2>
+      <p>Signing in is only half of it. A passkey can also make a key, the same one every time, that no website is ever sent. <a href="/road-trip-weather">Road trip weather</a> uses it to lock your saved trips in a box <em>before</em> they’re sent. (The proper word for that is encryption.) The server looks after the boxes and can’t open them.</p>
+      <p>So how does your other phone open them? The key and the boxes get there by different roads, and nobody in the middle has both:</p>
+    </div>
+    <div class="routes">
+      <div class="route red"><h3>The passkey, which makes the key</h3><span>Your phone</span><span>Your passwords app: Apple, Google, 1Password…</span><span>Your new phone</span></div>
+      <div class="route blue"><h3>The locked boxes</h3><span>Your phone</span><span>This site’s server</span><span>Your new phone</span></div>
+    </div>
+    <div class="demo">
+      <p><strong>Try it:</strong> rename a trip on your phone and watch what the server gets. Then sign in on the new phone, and change something there.</p>
+      <div class="lock">
+        <div class="phone"><h3>Your phone</h3><div class="demo" id="phone-a"></div></div>
+        <div class="site"><h3>The server</h3><div class="demo" id="drawers"></div><button type="button" class="act" id="peek">Try to read them</button><p class="under" id="peek-says" role="status"></p></div>
+        <div class="phone"><h3>Your new phone</h3><div class="demo" id="phone-b" tabindex="-1"><p class="under">Nothing here yet.</p><button type="button" class="act go" id="join">Sign in with your passkey</button></div><p class="under" id="join-says" role="status"></p></div>
+      </div>
+      <p class="note">All the server can tell is how many boxes there are, how big each one is and when it last changed. If two phones change the same trip, the latest change wins. This demo locks and opens its boxes with the same code as Road trip weather.</p>
+    </div>
+  </section>
+
+  <section class="band tint" id="two-sites" aria-labelledby="two-sites-title">
+    <div class="text">
+      <h2 id="two-sites-title">One passkey, two sites, two keys</h2>
+      <p>The same passkey works on this site and on <a href="https://games.michaelwarkentin.com">the games site</a> next door. But a mistake in a game shouldn’t give away your trips, so each site is only left holding a key of its own.</p>
+    </div>
+    <div class="demo beside">
+      <fieldset>
+        <legend>Pick a key, and see which boxes it opens</legend>
+        <div class="tree picks" id="keys">
+          <div class="root"><strong>Your passkey</strong><small>Kept by your devices. It unlocks:</small></div>
+          <div class="root"><strong>Your account’s key</strong><small>Held for ten minutes at most, never saved. It makes:</small></div>
+          <div class="leaf"><label><input type="radio" name="key" value="tools" checked> Road trip weather’s key</label></div>
+          <div class="leaf"><label><input type="radio" name="key" value="games"> Letterfield’s key</label></div>
+          <div class="none"><label><input type="radio" name="key" value="none"> No key, like the server</label></div>
+        </div>
+      </fieldset>
+      <div>
+      <div class="boxes">
+        <div class="box" id="box-tools">
+          <svg viewBox="0 0 160 60" aria-hidden="true" preserveAspectRatio="xMidYMid meet"><path d="M52 60 74 8h12l22 52z" fill="#59627a"/><path d="M80 12v8M80 27v10M80 44v13" stroke="#f3b90f" stroke-width="3.5"/><path d="M118 60V34" stroke="#59627a" stroke-width="4"/><path d="m118 4 17 17-17 17-17-17z" fill="#f3b90f" stroke="#59627a" stroke-width="2.5"/><path d="M118 13v15" stroke="#59627a" stroke-width="3.5"/></svg>
+          <h3>Road trip weather’s box</h3><p class="state"></p><p class="inside"></p>
+        </div>
+        <div class="box" id="box-games">
+          <svg viewBox="0 0 160 60" aria-hidden="true" preserveAspectRatio="xMidYMid meet"><g fill="currentColor" font-family="Georgia, serif" font-size="17" text-anchor="middle"><text x="35" y="16">Q</text><text x="57" y="16">R</text><text x="79" y="16">E</text><text x="101" y="16">V</text><text x="123" y="16">N</text><text x="35" y="37">M</text><text x="57" y="37">A</text><text x="79" y="37">P</text><text x="101" y="37">L</text><text x="123" y="37">E</text><text x="35" y="58">T</text><text x="57" y="58">O</text><text x="79" y="58">I</text><text x="101" y="58">S</text><text x="123" y="58">U</text></g><rect x="24" y="20" width="111" height="22" rx="11" fill="none" stroke="var(--red)" stroke-width="3"/></svg>
+          <h3>Letterfield’s box</h3><p class="state"></p><p class="inside"></p>
+        </div>
+      </div>
+      <p id="key-says" role="status"></p>
+      </div>
+    </div>
+    <div class="cols">
+      <div>
+        <h3>Letterfield keeps one small thing in its box</h3>
+        <p>Letterfield is a word search that everyone plays on one shared map. Your game there hangs on a secret number that says which surveyor you are, and that’s what the box holds. Sign in on a laptop and it opens the box, shows the number to the game’s own server, and you’re the same surveyor there, with your initials, guilds and field notes.</p>
+      </div>
+      <div>
+        <h3>Not everything needs a locked box</h3>
+        <p>The field notes themselves aren’t in one. The game’s server keeps them, and could read them: they’re words found on a map everyone shares, and there can be thousands. Your trips say where you’ll be and when, so those are locked.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" id="why-here" aria-labelledby="why-here-title">
+    <div class="text">
+      <h2 id="why-here-title">Why it suits a small site like this one</h2>
+      <p>One person runs this site, for fun. The safest way for it to look after your secrets is to never have them.</p>
+    </div>
+    <table>
+      <thead><tr><td></td><th scope="col">A usual account</th><th scope="col">An account here</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Your name and email</th><td>Asked for, and kept</td><td>Never asked for</td></tr>
+        <tr><th scope="row">Your password</th><td>Kept, scrambled</td><td>There isn’t one</td></tr>
+        <tr><th scope="row">What you save</th><td>The site can read it</td><td>Trips are locked. So is the number that makes you your surveyor.</td></tr>
+        <tr><th scope="row">If the records are stolen</th><td>Change your password, everywhere you used it</td><td>The thief has pictures of stamps, and boxes they can’t open</td></tr>
+        <tr><th scope="row">If you can’t sign in</th><td>The site emails you a link</td><td>Your recovery code, or nothing</td></tr>
+      </tbody>
+    </table>
+    <div class="cols">
+      <div>
+        <h3>What makes it a good fit</h3>
+        <ul class="text">
+          <li>There’s nothing to fill in. Making an account takes a tap and a glance at your phone.</li>
+          <li>Nobody else is in the loop. “Sign in with Google” would tell Google each time you did.</li>
+          <li>It covers both sites, because a passkey belongs to a web address, and tools and games are both part of michaelwarkentin.com.</li>
+          <li>You can skip it. Both work without an account, and keep what you save on your device.</li>
+        </ul>
+      </div>
+      <div class="cost">
+        <h3>What you give up</h3>
+        <ul class="text">
+          <li>Nobody can let you back in. With your passkey, your devices and your recovery code all gone, what’s locked stays locked for good.</li>
+          <li>Your phone’s lock guards it all, so a PIN like 1234 isn’t enough.</li>
+          <li>Some older phones, browsers and passwords apps can’t do it. A one-time code from a device that’s already in works instead.</li>
+          <li>You still trust the page itself, since it does the locking. Its <a href="https://github.com/mwarkentin/tools">code is public</a>, so anyone can check.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" id="questions" aria-labelledby="questions-title" style="padding-top: 0">
+    <h2 id="questions-title">Questions</h2>
+    <div class="asked">
+      <details><summary>Does the website get my face or my fingerprint?</summary><p>No. Your phone checks those itself, the way it does when you unlock it, and tells the website only that the check passed.</p></details>
+      <details><summary>What if I lose my phone?</summary><p>The app that holds your passkey, like Apple Passwords, Google Password Manager or 1Password, normally copies it to your other devices, locked so that only they can use it. Sign in to that app on a new phone and the passkey comes back, and your trips and your surveyor with it.</p></details>
+      <details><summary>What if I lose everything?</summary><p>That’s what a recovery code is for: 20 letters and numbers that open your account with no passkey. Get one in Road trip weather, from the person at the top of the page, and keep it somewhere that isn’t your phone. The server never sees the code, so it can’t remind you of it.</p></details>
+      <details><summary>What about a computer that doesn’t have my passkey?</summary><p>Many computers can show a square code to scan with your phone, and your phone does the signing in. You can also add a device with no passkey at all. In Road trip weather, Add another phone gives you a code that works once, for ten minutes. In Letterfield, it’s Link another device.</p></details>
+      <details><summary>Where can I see my passkey?</summary><p>In your phone’s passwords, listed as “My account” for michaelwarkentin.com, whichever site you made it on.</p></details>
+      <details><summary>How do I get rid of an account?</summary><p>Choose Delete account in Road trip weather or Letterfield. It goes from the server for both sites and every device, and each device keeps what it already has. Then delete the passkey from your passwords. An account nobody opens for a year is deleted too.</p></details>
+      <details>
+        <summary>What are the proper names for all this?</summary>
+        <dl class="facts">
+          <div><dt>The stamp, and the picture of its mark</dt><dd>A private key and its public key. The website uses the public key to check a signature, and can’t work back to the private one.</dd></div>
+          <div><dt>The note</dt><dd>A challenge: a long random number, good for one sign-in and five minutes here. Your phone signs it along with the website’s address, which is why a fake site gets nowhere. The standard is called WebAuthn.</dd></div>
+          <div><dt>The key your passkey makes</dt><dd>WebAuthn’s PRF extension. Its answer unlocks the account’s key, and each site’s key is worked out from that with HKDF.</dd></div>
+          <div><dt>The locked box</dt><dd>AES-GCM encryption, with a fresh random start each time, so the same trip never looks the same twice.</dd></div>
+          <div><dt>The recovery code</dt><dd>Stretched with 600,000 rounds of PBKDF2, so guessing is slow, into a name to find the box by and the key that opens it. Only the name is sent.</dd></div>
+          <div><dt>All of it, line by line</dt><dd><a href="https://github.com/mwarkentin/tools/blob/main/accounts/README.md">How accounts work</a>, <a href="https://github.com/mwarkentin/tools/blob/main/accounts/keys.js">the code that locks the boxes</a>, and <a href="https://passkeys.dev/">passkeys.dev</a> for passkeys anywhere.</dd></div>
+        </dl>
+      </details>
+    </div>
+  </section>
+
+  <section class="band end" aria-labelledby="real-title">
+    <h2 id="real-title">Make a real one</h2>
+    <div class="cols">
+      <div><h3><a href="/road-trip-weather">Road trip weather</a></h3><p>Tap the person at the top, then Create an account. The trips you’ve saved go into it.</p></div>
+      <div><h3><a href="https://games.michaelwarkentin.com/letterfield">Letterfield</a></h3><p>Open Surveyors, tap yourself, then Your account. If you made one for Road trip weather, sign in with that.</p></div>
+    </div>
+  </section>
+</main>
+
+<script type="module">
+const $ = (id) => document.getElementById(id);
+const escapeHtml = (text) => String(text).replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
+const scrambled = (box) => `<span aria-hidden="true">${box}</span><span class="sr">Scrambled text</span>`;
+const random = (length) => crypto.getRandomValues(new Uint8Array(length));
+
+// BEGIN KEYS: a copy of accounts/keys.js, which says why (a test checks)
+const bytes = (text) => new TextEncoder().encode(text);
+const CONTEXT = bytes('michaelwarkentin.com account');
+
+// What to ask a passkey for, by WebAuthn's PRF extension:
+// { prf: { eval: { first: PRF_INPUT } } }.
+const PRF_INPUT = CONTEXT;
+
+async function derived(secret, info) {
+  const base = await crypto.subtle.importKey('raw', secret, 'HKDF', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: CONTEXT, info: bytes(info) }, base, 256));
+}
+
+// The key a passkey wraps the account's with, from what it gave.
+const passkeyKey = (secret) => derived(secret, 'passkey');
+
+// A site's own key: tools or games, as the Worker's SITES names them.
+const siteKey = (accountKey, site) => derived(accountKey, `site ${site}`);
+
+// A code's name, to find it by, and its key, which stays on the page. It's slow
+// on purpose, so that trying every code would take far too long.
+async function codeKeys(code) {
+  const base = await crypto.subtle.importKey('raw', bytes(code), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: CONTEXT, iterations: 600000 }, base, 384);
+  return { id: toBase64url(bits.slice(0, 16)), key: new Uint8Array(bits.slice(16)) };
+}
+
+// What each box holds is sealed in with it, so that one can't be passed off as
+// another: the account's key, for a passkey or the recovery code; a site's key,
+// for a code that adds a phone to that site; and what a site has saved.
+const WRAP = 'account key for passkey';
+const RECOVERY = 'account key for recovery';
+const joinFor = (site) => `site key for ${site}`;
+const itemFor = (site, id) => `item ${site} ${id}`;
+
+const aesKey = (key) => crypto.subtle.importKey('raw', key, 'AES-GCM', false, ['encrypt', 'decrypt']);
+
+async function seal(key, plain, purpose, iv = crypto.getRandomValues(new Uint8Array(12))) {
+  const sealed = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: bytes(purpose) }, await aesKey(key), plain);
+  return toBase64url([...iv, ...new Uint8Array(sealed)]);
+}
+
+async function unseal(key, box, purpose) {
+  const all = fromBase64url(box);
+  return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: all.slice(0, 12), additionalData: bytes(purpose) }, await aesKey(key), all.slice(12)));
+}
+
+const toBase64url = (value) => btoa(Array.from(new Uint8Array(value), (byte) => String.fromCharCode(byte)).join('')).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const fromBase64url = (text) => Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), (character) => character.charCodeAt(0));
+// END KEYS
+
+// ---- A stamp's mark: a pattern worked out from its public key ----
+
+const SHAPES = [
+  (size) => `<ellipse rx="${size * 0.55}" ry="${size}"/>`,
+  (size) => `<circle r="${size * 0.7}"/>`,
+  (size) => `<path d="M0 ${-size}L${size * 0.75} ${size * 0.8}H${-size * 0.75}z"/>`,
+  (size) => `<rect x="${-size * 0.3}" y="${-size}" width="${size * 0.6}" height="${size * 2}" rx="${size * 0.3}"/>`,
+  (size) => `<path d="M0 ${-size}L${size * 0.65} 0L0 ${size}L${-size * 0.65} 0z"/>`,
+];
+
+function drawMark(seed) {
+  const ring = (count, shape, radius, size) => Array.from({ length: count }, (_, i) => `<g transform="rotate(${(360 / count) * i}) translate(0 ${-radius})">${SHAPES[shape](size)}</g>`).join('');
+  const [a, b, c, d, e, f] = seed;
+  return `<g fill="currentColor"><circle r="47" fill="none" stroke="currentColor" stroke-width="3.5"/>
+    ${ring(8 + (a % 6), b % 5, 34, 7.5)}
+    <circle r="23.5" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="${[`1 0`, `4 3`, `1.5 3`][c % 3]}"/>
+    ${ring(4 + (d % 4), e % 5, 13.5, 5.5)}<g transform="scale(0.8)">${SHAPES[f % 5](5.5)}</g></g>`;
+}
+const markSvg = (mark, label) => `<svg viewBox="-50 -50 100 100" ${label ? `role="img" aria-label="${label}"` : 'aria-hidden="true"'}>${mark}</svg>`;
+const drawArt = (mark) => { for (const art of document.querySelectorAll('[data-art]')) art.innerHTML = mark; };
+drawArt(drawMark([4, 0, 1, 1, 4, 1]));
+
+// ---- Signing in: a real key pair, a random note, a signature and its check ----
+
+const WORDS = 'maple otter lantern canoe pepper comet walnut harbour mitten thunder biscuit heron pebble trumpet cedar marble rocket willow button glacier parsnip kettle falcon ribbon saddle turnip whistle lagoon acorn puffin velvet beacon'.split(' ');
+const nickname = ([a, b, c]) => `${WORDS[a % 32]} ${WORDS[(a + 1 + (b % 31)) % 32]} ${c + 100}`; // never the same word twice
+const ALGORITHM = { name: 'ECDSA', namedCurve: 'P-256', hash: 'SHA-256' };
+
+// The private half can't be read out, even by this page.
+async function makeStamp() {
+  const { privateKey, publicKey } = await crypto.subtle.generateKey(ALGORITHM, false, ['sign', 'verify']);
+  const raw = await crypto.subtle.exportKey('raw', publicKey);
+  return { privateKey, publicKey, raw, mark: drawMark(new Uint8Array(await crypto.subtle.digest('SHA-256', raw))) };
+}
+
+// stage is empty, made, asked, stamped or checked; who has the phone: you, or a stranger.
+let scene = { stage: 'empty', who: 'you' };
+const STAGES = ['empty', 'made', 'asked', 'stamped', 'checked'];
+const phoneOf = ({ who, you, stranger }) => (who === 'you' ? you : stranger);
+
+const moves = {
+  make: async () => ({ stage: 'made', who: 'you', you: await makeStamp() }),
+  ask: async ({ you }) => ({ stage: 'asked', who: 'you', you, note: random(32) }),
+  stranger: async ({ you }) => {
+    let stranger;
+    do stranger = await makeStamp(); while (stranger.mark === you.mark);
+    return { stage: 'asked', who: 'stranger', you, stranger, note: random(32) };
+  },
+  stamp: async (now) => ({ ...now, stage: 'stamped', signature: await crypto.subtle.sign(ALGORITHM, phoneOf(now).privateKey, now.note) }),
+  // All the website has to go on: its picture of your mark, the note it wrote and what came back.
+  check: async (now) => ({ ...now, stage: 'checked', matches: await crypto.subtle.verify(ALGORITHM, now.you.publicKey, now.signature, now.note) }),
+  reset: async () => ({ stage: 'empty', who: 'you' }),
+};
+const BUTTONS = {
+  empty: { make: 'Make a passkey' },
+  made: { ask: 'Sign in' },
+  asked: { stamp: 'Unlock the phone and stamp it' },
+  stamped: { check: 'Send it to be checked' },
+  checked: { ask: 'Sign in again', stranger: 'Try as a stranger', reset: 'Start over' },
+};
+const SAYS = {
+  you: {
+    empty: 'You’re new here, and the website wants to know you next time. There’s nothing to type and nothing to make up. Make a passkey.',
+    made: 'Your phone made a stamp and locked it away. All the website got was a picture of the mark it leaves. The picture is enough to check a mark, but nobody can make the stamp from it.',
+    asked: 'You’re back. The website doesn’t ask who you are, or for anything you have to remember. It writes a note nobody has seen before, and asks for your stamp on it.',
+    stamped: 'Your phone checked it was you, with your face, finger or PIN, then stamped the note. The website doesn’t get the stamp, and it doesn’t get your face. It gets the mark.',
+    checked: 'The mark matches the picture, so you’re in. That note is used up now. The next one will be different, so a copy of this one is worth nothing.',
+  },
+  stranger: {
+    asked: 'Now somebody else says they’re you. That’s fine: the website writes them a note as well.',
+    stamped: 'They unlocked their own phone, and it stamped the note. But it can only use the stamp it has, and that isn’t yours.',
+    checked: 'The mark doesn’t match the picture, so they stay out. There was no password for them to guess.',
+  },
+};
+
+function drawScene() {
+  const { stage, who, you, note, signature, matches } = scene;
+  const at = STAGES.indexOf(stage);
+  const holder = phoneOf(scene);
+  const whose = who === 'you' ? 'Your' : 'Their';
+
+  [...$('steps').children].forEach((step, i) => {
+    const doing = Math.min(at, 3);
+    step.className = i < at ? 'past' : '';
+    if (i === doing && stage !== 'checked') step.setAttribute('aria-current', 'step');
+    else step.removeAttribute('aria-current');
+  });
+
+  $('phone-name').textContent = who === 'you' ? 'Your phone' : 'A stranger’s phone';
+  $('phone-holds').innerHTML = holder
+    ? `<div class="mark red">${markSvg(holder.mark, `${whose} stamp`)}</div><p class="under"><strong>${whose} stamp</strong><br>Never sent to a website</p>`
+    : '<div class="gap"></div><p class="under">No passkey yet</p>';
+
+  const onFile = you && `<div class="mark blue">${markSvg(you.mark, 'The picture of your mark')}</div>`;
+  if (!you) $('site-holds').innerHTML = '<div class="gap"></div><p class="under">Doesn’t know you</p>';
+  else if (stage !== 'checked') $('site-holds').innerHTML = `${onFile}<p class="under"><strong>A picture of your mark</strong><br>All it knows about you</p>`;
+  else {
+    $('site-holds').innerHTML = `<div class="pair"><div>${onFile}<p class="under">On file</p></div><div><div class="mark red">${markSvg(holder.mark, 'The mark on the note')}</div><p class="under">On the note</p></div></div>
+      <p class="under ${matches ? 'good' : 'red'}"><strong>${matches ? '✓ They match. Come in!' : '✗ No match. Stay out!'}</strong></p>`;
+  }
+
+  const slip = $('slip');
+  slip.className = `slip ${{ made: 'to-site', asked: 'to-phone', stamped: 'to-site' }[stage] ?? ''}`;
+  const written = note && `<p class="words">“${nickname(note)}”</p>`;
+  slip.innerHTML = {
+    empty: '<p class="way">What’s sent between them shows up here</p>',
+    made: `<p class="way">From your phone to the website</p>${you && `<div class="mark blue">${markSvg(you.mark)}</div>`}<p class="under">“My mark looks like this.”</p>`,
+    asked: `<p class="way">From the website to ${who === 'you' ? 'your' : 'their'} phone</p>${written}<p class="under">Please stamp this</p>`,
+  }[stage] ?? `<p class="way">From ${who === 'you' ? 'your' : 'their'} phone to the website</p><div class="note-row">${written}<div class="mark red stamped">${markSvg(holder.mark)}</div></div>`;
+
+  $('say').textContent = SAYS[who][stage];
+  const choices = Object.entries(BUTTONS[stage]);
+  [...$('sign-in-acts').children].forEach((button, i) => {
+    button.hidden = !choices[i];
+    [button.dataset.move, button.textContent] = choices[i] ?? ['', ''];
+  });
+
+  const numbers = [
+    ['Your public key, the “picture”', you && toBase64url(you.raw)],
+    ['Your private key, the “stamp”', you && 'Locked away: this page asked the browser to make it so that nothing, this page included, can read it out.'],
+    ['The note', note && `${toBase64url(note)} (we call it “${nickname(note)}”)`],
+    ['The signature, the “mark”', signature && toBase64url(signature)],
+    ['Does it check out?', stage === 'checked' && String(matches)],
+  ];
+  $('numbers').innerHTML = numbers.map(([name, value]) => `<div><dt>${name}</dt><dd class="digits">${escapeHtml(value || 'Not yet')}</dd></div>`).join('');
+}
+
+let moving = false;
+$('sign-in-acts').addEventListener('click', async ({ target }) => {
+  const button = target.closest('button');
+  if (!button || moving) return;
+  moving = true;
+  scene = await moves[button.dataset.move](scene);
+  moving = false;
+  if (scene.stage === 'made') drawArt(scene.you.mark); // the picture at the top uses yours now
+  drawScene();
+  if (button.hidden) $('sign-in-acts').firstElementChild.focus();
+});
+drawScene();
+
+// ---- Breaking in ----
+
+const VERDICTS = { in: ['You’re in', 'red'], out: ['You get nothing', 'good'], some: ['You get a few', 'red'], maybe: ['Depends on their PIN', ''] };
+const TRICKS = {
+  fake: {
+    password: ['in', 'They type their password into your copy. Now you have it, and it works on the real website.'],
+    passkey: ['out', 'Their phone looks up a passkey for rnaplebank.example, letter by letter. It has none, so it offers none. It can’t be fooled by a lookalike, however tired its owner is.'],
+  },
+  reuse: {
+    password: ['in', 'Plenty of people use one password in many places. When any of them leaks it, you try it on all the others.'],
+    passkey: ['out', 'Every passkey is made fresh, for one web address. There’s nothing to try anywhere else.'],
+  },
+  database: {
+    password: ['some', 'A careful website keeps its passwords scrambled. But you can test guesses against your copy all day, and the easy ones fall first.'],
+    passkey: ['out', 'You have a long list of pictures of marks. They can check a stamp, but they can’t make one.'],
+  },
+  replay: {
+    password: ['in', 'A password is the same every time. See it typed once, over a shoulder or with a bad app, and it’s yours.'],
+    passkey: ['out', 'You have a mark on a note that’s been used. The website will only take the note it has just written.'],
+  },
+  phone: {
+    password: ['maybe', 'If their passwords are saved on it, they’re behind the phone’s lock. Guess the PIN and you have them.'],
+    passkey: ['maybe', 'It’s behind the same lock. Without their face, finger or PIN the phone won’t stamp anything, so this is the one that a good PIN stops.'],
+  },
+};
+function drawTrick() {
+  const trick = document.querySelector('[name="trick"]:checked').value;
+  $('quiz').hidden = trick !== 'fake';
+  for (const kind of ['password', 'passkey']) {
+    const [verdict, why] = TRICKS[trick][kind];
+    const [words, colour] = VERDICTS[verdict];
+    $(`${kind}-verdict`).textContent = words;
+    $(`${kind}-verdict`).className = `verdict ${colour}`;
+    $(`${kind}-why`).textContent = why;
+  }
+}
+$('tricks').addEventListener('change', drawTrick);
+drawTrick();
+$('quiz').addEventListener('click', ({ target }) => {
+  const bank = target.closest('[data-bank]')?.dataset.bank;
+  if (!bank) return;
+  $('quiz-says').textContent = bank === 'fake'
+    ? 'That’s the copy. Look at how it starts: an r and an n, side by side, dressed up as an m. Lots of people miss it.'
+    : 'Right! The other one starts with an r and an n, side by side, dressed up as an m. Would you spot it on a phone, in a hurry?';
+});
+
+// ---- The lockbox: Road trip weather's own way of sealing trips ----
+
+const trips = [
+  { id: 'road-trip-weather_k3x9', name: 'Cottage weekend', route: 'Toronto to Huntsville', leave: 'Friday, 3 p.m.' },
+  { id: 'road-trip-weather_q8m2', name: 'Lunch at Grandma’s', route: 'Toronto to Kingston', leave: 'Sunday, 9 a.m.' },
+];
+const GAMES_ITEM = 'games_player';
+const server = { wrap: '', tools: new Map(), games: new Map() }; // all it ever holds
+const prfSecret = random(32); // what a real passkey answers PRF_INPUT with
+const text = (plain) => new TextDecoder().decode(plain);
+
+// What a phone works out from the passkey: the account's key, then each site's.
+async function keysFromPasskey() {
+  const accountKey = await unseal(await passkeyKey(prfSecret), server.wrap, WRAP);
+  return { tools: await siteKey(accountKey, 'tools'), games: await siteKey(accountKey, 'games') };
+}
+
+const tripFields = (phone) => trips.map(({ id, name, route, leave }, i) => `<div class="trip">
+  <label for="${phone}-${i}">Trip ${i + 1}</label>
+  <input id="${phone}-${i}" data-trip="${id}" value="${escapeHtml(name)}" maxlength="60" autocomplete="off">
+  <p>${route}<br>${leave}</p></div>`).join('');
+
+function drawDrawers(changed) {
+  $('drawers').innerHTML = [...server.tools].map(([id, { at, box }], i) => `<div class="drawer ${id === changed ? 'fresh' : ''}">
+    <strong>Box ${i + 1}</strong><span>Changed at ${new Date(at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}</span>
+    <span class="digits" data-box="${id}">${scrambled(box)}</span></div>`).join('');
+}
+
+let keys = null;
+async function save(trip) {
+  const { id, ...rest } = trip;
+  const at = Math.max(Date.now(), (server.tools.get(id)?.at ?? 0) + 1);
+  const box = await seal(keys.tools, bytes(JSON.stringify(rest)), itemFor('tools', id));
+  if (server.tools.has(id) && server.tools.get(id).at >= at) return; // a later change got there first
+  server.tools.set(id, { at, box });
+}
+
+// A phone's own copy of a trip, from the server's box.
+async function fetchTrip(id) {
+  return JSON.parse(text(await unseal(keys.tools, server.tools.get(id).box, itemFor('tools', id))));
+}
+
+let turn = Promise.resolve(); // changes go one after another, so none lands late
+for (const phone of ['phone-a', 'phone-b']) {
+  $(phone).addEventListener('input', ({ target }) => {
+    const trip = trips.find(({ id }) => id === target.dataset.trip);
+    if (!trip) return;
+    trip.name = target.value;
+    const changed = { ...trip };
+    turn = turn.then(async () => {
+      await save(changed);
+      drawDrawers(trip.id);
+      $('peek-says').textContent = '';
+      const other = $(phone === 'phone-a' ? 'phone-b' : 'phone-a').querySelector(`[data-trip="${trip.id}"]`);
+      if (other) other.value = (await fetchTrip(trip.id)).name;
+      drawBoxes();
+    });
+  });
+}
+
+$('peek').addEventListener('click', async () => {
+  // The likeliest thing a snooping server could try: a key of its own.
+  const tries = await Promise.all([...server.tools].map(([id, { box }]) => unseal(random(32), box, itemFor('tools', id)).then(() => true, () => false)));
+  $('peek-says').textContent = tries.some(Boolean) ? 'One opened!' : 'They won’t open. The server has the boxes, but nothing that makes the key.';
+});
+
+$('join').addEventListener('click', () => { turn = turn.then(join); });
+async function join() {
+  if ($('b-0')) return;
+  const opened = await Promise.all([...server.tools.keys()].map(fetchTrip));
+  $('phone-b').innerHTML = tripFields('b');
+  opened.forEach(({ name }, i) => { $(`b-${i}`).value = name; });
+  $('join-says').textContent = 'The boxes came from the server, and your passkey opened them here.';
+  $('phone-b').focus({ preventScroll: true });
+}
+
+// ---- Two sites: each key against each box ----
+
+const INSIDE = {
+  tools: () => trips.map(({ name, route }) => `${name || 'A trip'}: ${route}`).join('. '),
+  games: (plain) => `Your surveyor’s number: ${JSON.parse(plain).token.slice(0, 12)}…`,
+};
+async function drawBoxes() {
+  const picked = document.querySelector('[name="key"]:checked').value;
+  const key = keys[picked] ?? random(32);
+  for (const site of ['tools', 'games']) {
+    const [id, { box }] = [...server[site]][0];
+    const plain = await unseal(key, box, itemFor(site, id)).then(text, () => null);
+    const card = $(`box-${site}`);
+    card.classList.toggle('open', plain !== null);
+    card.querySelector('.state').textContent = plain === null ? '✗ Stays locked' : '✓ Opens';
+    card.querySelector('.inside').innerHTML = plain === null ? scrambled(`${box.slice(0, 44)}…`) : escapeHtml(INSIDE[site](plain));
+    card.querySelector('.inside').classList.toggle('digits', plain === null);
+  }
+}
+const KEY_SAYS = {
+  tools: 'It opens its own box and nothing of Letterfield’s. This is the only key Road trip weather keeps on your phone.',
+  games: 'It opens its own box, and can’t touch your trips. So a bug in a game can’t show anyone where you’re off to.',
+  none: 'Neither box opens. This is all the server has, so it’s all a thief would get from it.',
+};
+async function drawKey() {
+  await drawBoxes();
+  $('key-says').textContent = KEY_SAYS[document.querySelector('[name="key"]:checked').value];
+}
+
+// Making the account: a random key, locked with what the passkey gave, and the first things put in it.
+const accountKey = random(32);
+server.wrap = await seal(await passkeyKey(prfSecret), accountKey, WRAP);
+keys = await keysFromPasskey();
+for (const trip of trips) await save(trip);
+const surveyor = Array.from(random(16), (byte) => byte.toString(16).padStart(2, '0')).join('');
+server.games.set(GAMES_ITEM, { at: Date.now(), box: await seal(keys.games, bytes(JSON.stringify({ token: surveyor })), itemFor('games', GAMES_ITEM)) });
+$('phone-a').innerHTML = tripFields('a');
+drawDrawers();
+await drawKey();
+$('keys').addEventListener('change', drawKey);
+document.documentElement.dataset.ready = '';
+</script>
+</body>
+</html>

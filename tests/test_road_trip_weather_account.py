@@ -174,6 +174,20 @@ def test_trips_come_back_with_a_passkey(phone, server):
     expect(page.locator("#facts")).to_contain_text("168 mi, 3 h")
 
 
+def test_links_to_how_passkeys_work_signed_out_and_in(phone, server):
+    page = phone()
+    save(page, TORONTO, MONTREAL)
+    page.click("#account-open")
+    link = page.locator("#account").get_by_role("link", name="How passkeys work")
+    with page.context.expect_page() as opened:
+        link.click()
+    expect(opened.value.get_by_role("heading", level=1)).to_have_text("How passkeys work")
+    opened.value.close()
+    page.click("#account-close")
+    sign_up(page)
+    expect(link).to_be_visible()
+
+
 def test_the_server_is_sent_nothing_it_can_read(phone, server):
     page = phone()
     sent = []

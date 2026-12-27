@@ -2908,6 +2908,7 @@ function drawAccount() {
   const canPasskey = Boolean(window.PublicKeyCredential);
   const codeRow = (label = '') => `<div class="code-row"><input id="code" ${label && `aria-label="${label}"`} autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD-EFGH-JKMN">${button('use-code', 'Use code')}</div>`;
   const finish = `<p>Use your passkey once more to finish setting it up.</p>${button('finish', 'Finish setting up', 'go')}`;
+  const explainer = '<a href="/passkeys" target="_blank" rel="noopener">How passkeys work</a>'; // a new tab, so nothing half done here goes
   let html;
   let state = '';
   if (!mine && unfinished) html = `<div class="job">${finish}</div>`;
@@ -2919,7 +2920,7 @@ function drawAccount() {
       // Nothing to say, then.
     }
     html = `${old ? '<p><strong>Accounts have moved, so yours needs making again.</strong> The trips on this phone go straight into the new one.</p>' : ''}
-      <p>Save your trips to an account, and they're on your other phone too, or a new one. It takes a passkey: no name, email or password.</p>
+      <p>Save your trips to an account, and they're on your other phone too, or a new one. It takes a passkey: no name, email or password. ${explainer}</p>
       ${canPasskey ? `<div class="stack">${button('sign-up', 'Create an account', 'go')}${button('sign-in', 'Sign in')}</div>` : "<p>This browser doesn't have passkeys, so sign in with a code.</p>"}
       <h3><label for="code">Have a code?</label></h3>
       <p>From your other phone, or the recovery code you saved.</p>
@@ -2947,7 +2948,7 @@ function drawAccount() {
       html += jobs.map((job) => `<div class="job">${job}</div>`).join('');
       html += `<div class="stack">${button('join', 'Add another phone')}${mine.recovery && (mine.opens || holds?.key) ? button('recovery', 'Replace your recovery code') : ''}${button('sign-out', 'Sign out on this phone')}
         ${mine.passkey || holds ? button('forget', sure ? 'Yes, delete it for every phone' : 'Delete account') : ''}</div>
-        <p class="note">${sure ? 'This deletes the account and everything saved in it from the server. Each phone keeps the trips it has.' : 'Anyone you add can see and change these trips.'}</p>`;
+        <p class="note">${sure ? 'This deletes the account and everything saved in it from the server. Each phone keeps the trips it has.' : `Anyone you add can see and change these trips. ${explainer}`}</p>`;
     }
   }
   if ($('account-body').dataset.shown !== html) $('account-body').innerHTML = $('account-body').dataset.shown = html;
