@@ -4,9 +4,9 @@
 // that every copy must give. Changing anything here locks people out.
 //
 // An account has one key, which opens nothing by itself but gives each site a key
-// of its own. A page keeps only its site's. It has the account's key for as long
-// as it takes to use a passkey or the recovery code, then lets it go. So what one
-// site keeps on a phone can't open what another has saved.
+// of its own. A page keeps only its site's, and holds the account's in memory for
+// a few minutes after a passkey or the recovery code is used. So what one site
+// keeps on a phone can't open what another has saved.
 
 const bytes = (text) => new TextEncoder().encode(text);
 const CONTEXT = bytes('michaelwarkentin.com account');

@@ -101,10 +101,9 @@ with links to it and to the tools that changed.
   `localStorage`, and `telemetry.js` and `analytics.js` don't run there.
 - **Public:** anyone with the link can open it, as they can the pull request.
   Cloudflare asks search engines not to index it.
-- **Saved trips:** one that changes `trips/` or Road trip weather gets its own
-  copy of the saved trips Worker too, with test trips (`trips/README.md`). One
-  that changes `accounts/` gets its own copy of the accounts Worker, with test
-  accounts (`accounts/README.md`).
+- **Accounts:** Road trip weather's account works on previews, with test accounts
+  shared by all of them (`accounts/README.md`). A pull request that changes
+  `accounts/` gets its own copy of that Worker, which its preview uses.
 - **Cleanup:** the preview is deleted when the pull request closes.
 - **Token:** it uses the deploy workflow's `CLOUDFLARE_API_TOKEN`, which can
   upload Workers. Pull requests from forks get no secrets and no preview.

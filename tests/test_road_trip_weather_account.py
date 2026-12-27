@@ -1,4 +1,4 @@
-"""Drives Road trip weather's account with its real Worker (trips/), run by Node,
+"""Drives Road trip weather's account with its real Worker (accounts/), run by Node,
 and Chromium's stand-in for a phone's passkeys."""
 
 from __future__ import annotations
@@ -16,7 +16,9 @@ from playwright.sync_api import Browser, Page, expect
 from common import ROOT
 from test_road_trip_weather import CORS, KINGSTON, MONTREAL, NOW, TORONTO, forecast_reply, route_reply, trip
 
-TRIPS = ROOT / "trips"
+ACCOUNTS = ROOT / "accounts"
+ADDRESS = "https://account.michaelwarkentin.com"
+MINE = "road-trip-weather:site-account"
 NEWS = "#account-news"
 SAVED = "#trips .trip"
 CODE = "#account output"
@@ -36,14 +38,14 @@ def server(site_url):
     node, npm = shutil.which("node"), shutil.which("npm")
     if not node or not npm:
         pytest.skip("Node isn't installed")
-    if not (TRIPS / "node_modules").is_dir():
-        subprocess.run([npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund"], cwd=TRIPS, check=True, capture_output=True)
+    if not (ACCOUNTS / "node_modules").is_dir():
+        subprocess.run([npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund"], cwd=ACCOUNTS, check=True, capture_output=True)
     with socket.socket() as free:
         free.bind(("127.0.0.1", 0))
         port = free.getsockname()[1]
     origin = site_url.replace("127.0.0.1", "localhost")
     process = subprocess.Popen(
-        [node, "--disable-warning=ExperimentalWarning", TRIPS / "test/serve.js", str(port), origin, "localhost"], stdout=subprocess.PIPE, text=True,
+        [node, "--disable-warning=ExperimentalWarning", ACCOUNTS / "test/serve.js", str(port), origin, "localhost"], stdout=subprocess.PIPE, text=True,
     )
     assert process.stdout.readline() == "ready\n"
     yield Server(port)
@@ -63,11 +65,11 @@ def phone(browser: Browser, site_url, server):
 
         def handle(route):
             url = route.request.url
-            if url.startswith("https://trips.michaelwarkentin.com/"):
+            if url.startswith(f"{ADDRESS}/"):
                 if not server.on:
                     return route.abort()
                 headers = {**route.request.headers, "origin": origin}
-                return route.fulfill(response=route.fetch(url=url.replace("https://trips.michaelwarkentin.com", server.url), headers=headers))
+                return route.fulfill(response=route.fetch(url=url.replace(ADDRESS, server.url), headers=headers))
             if "router.project-osrm.org" in url:
                 return route.fulfill(json=route_reply(url), headers=CORS)
             if "api.open-meteo.com" in url:
@@ -103,13 +105,27 @@ def act(page: Page, name: str) -> None:
     page.locator("#account").get_by_role("button", name=name, exact=True).click()
 
 
-def sign_up(page: Page) -> None:
-    page.click("#account-open")
-    act(page, "Create an account")
-    expect(page.locator("#account-body")).to_contain_text("Your trips are saved to your account")
+def finish_passkey(page: Page) -> None:
+    expect(page.locator('[data-act="sign-up"], [data-act="add-passkey"]')).to_have_count(0)
     if page.locator('[data-act="finish"]').count():  # not every passkey gives its secret as it's made
         act(page, "Finish setting up")
         expect(page.locator('[data-act="finish"]')).to_have_count(0)
+
+
+def later(page: Page) -> None:
+    """Past the ten minutes that using a passkey counts for."""
+    page.clock.run_for(11 * 60000)
+
+
+def stored(page: Page) -> str:
+    return page.evaluate("JSON.stringify({ ...localStorage })")
+
+
+def sign_up(page: Page) -> None:
+    page.click("#account-open")
+    act(page, "Create an account")
+    finish_passkey(page)
+    expect(page.locator("#account-body")).to_contain_text("Your trips are saved to your account")
 
 
 def code_from(page: Page, button: str) -> str:
@@ -166,9 +182,9 @@ def test_the_server_is_sent_nothing_it_can_read(phone, server):
     sign_up(page)
     recovery = code_from(page, "Get a recovery code")
     joining = code_from(page, "Add another phone")
-    mine = json.loads(page.evaluate("localStorage.getItem('road-trip-weather:account')"))
+    mine = json.loads(page.evaluate("localStorage.getItem('road-trip-weather:site-account')"))
     kept = json.dumps(server.dump())
-    assert len(server.dump()["trips"]) == 1
+    assert len(server.dump()["items"]) == 1
     for secret in ("Toronto", "Montr", "43.7", mine["key"], recovery, recovery.replace("-", ""), joining, joining.replace("-", "")):
         assert secret not in kept
         assert not [body for body in sent if secret in body]
@@ -187,12 +203,9 @@ def test_two_phones_keep_in_step(phone, server):
     enter(second, code.lower().replace("-", " "))
     expect(second.locator("#account-body")).to_contain_text("Your trips are saved to your account")
     expect(second.locator(SAVED)).to_have_count(2)
-    act(second, "Make a passkey")
-    expect(second.locator('[data-act="add-passkey"]')).to_have_count(0)
     second.click("#account-close")
     catch_up(first)
     expect(first.locator(SAVED)).to_have_count(2)
-    assert len(server.dump()["passkeys"]) == 2
 
     # A change on one shows on the other, and so do removing a trip and undoing that.
     second.locator(SAVED, has_text="Toronto").click()
@@ -264,7 +277,14 @@ def test_a_recovery_code_brings_trips_back(phone, server):
     new.fill("#code", code)
     act(new, "Use code")
     expect(new.locator(SAVED)).to_contain_text("Toronto to Montréal")
-    expect(new.locator("#account-body")).to_contain_text("Make a passkey here")
+    act(new, "Make a passkey")
+    finish_passkey(new)
+    expect(new.locator(NEWS)).to_be_empty()
+    assert len(server.dump()["passkeys"]) == 2
+    # Which signs in by itself, now.
+    act(new, "Sign out on this phone")
+    act(new, "Sign in")
+    expect(new.locator("#account-body")).to_contain_text("Your trips are saved to your account")
 
 
 def test_signs_out_and_deletes_the_account(phone, server):
@@ -284,7 +304,7 @@ def test_signs_out_and_deletes_the_account(phone, server):
     assert server.dump()["accounts"]
     act(first, "Yes, delete it for every phone")
     expect(first.locator(NEWS)).to_have_text("Your account is deleted. Trips saved on this phone are still here.")
-    assert not any(server.dump()[table] for table in ("accounts", "passkeys", "sessions", "codes", "trips"))
+    assert not any(server.dump()[table] for table in ("accounts", "passkeys", "sessions", "codes", "items"))
     catch_up(second)
     expect(second.locator(NEWS)).to_have_text("You've been signed out on this phone. Trips saved here are still here.")
     expect(second.locator(SAVED)).to_have_count(1)
@@ -313,3 +333,126 @@ def test_a_passkey_without_a_secret_still_saves_trips_here(phone, server):
     enter_on = phone()
     enter(enter_on, code_from(page, "Get a recovery code"))
     expect(enter_on.locator(SAVED)).to_have_count(1)
+    act(page, "Sign out on this phone")
+    act(page, "Sign in")
+    expect(page.locator(NEWS)).to_contain_text("That passkey can't open your trips.")
+    assert MINE not in stored(page)
+
+
+def test_the_accounts_own_key_is_never_kept(phone, server):
+    """Any tool can read what this one keeps, so it keeps only tools' key."""
+    page = phone()
+    page.evaluate("""() => {
+      window.made = [];
+      const random = crypto.getRandomValues.bind(crypto);
+      crypto.getRandomValues = (array) => { random(array); if (array.length === 32) window.made.push(btoa(String.fromCharCode(...array)).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '')); return array; };
+    }""")
+    sign_up(page)
+    [key, *_] = page.evaluate("window.made")
+    code_from(page, "Get a recovery code")
+    assert key not in stored(page) and key not in json.dumps(server.dump())
+    assert json.loads(page.evaluate(f"localStorage.getItem('{MINE}')"))["key"] != key
+
+
+def test_an_account_isnt_made_until_its_passkey_is_finished(phone, server):
+    page = phone(prf=False)
+    page.click("#account-open")
+    act(page, "Create an account")
+    expect(page.get_by_role("button", name="Finish setting up")).to_be_visible()
+    assert not server.dump()["accounts"]
+    assert MINE not in stored(page)
+    server.on = False  # and with no signal it can be tried again
+    act(page, "Finish setting up")
+    expect(page.locator(NEWS)).to_contain_text("Couldn't reach your account.")
+    server.on = True
+    act(page, "Finish setting up")
+    expect(page.locator("#account-body")).to_contain_text("Your trips are saved to your account")
+
+
+def test_a_phone_added_with_a_code_gets_the_trips_and_not_the_account(phone, server):
+    first, second = phone(), phone()
+    save(first, TORONTO, MONTREAL)
+    sign_up(first)
+    recovery = code_from(first, "Get a recovery code")
+    enter(second, code_from(first, "Add another phone"))
+    body = second.locator("#account-body")
+    expect(body).to_contain_text("This phone was added with a code.")
+    expect(second.get_by_label("Recovery code")).to_be_visible()
+    assert second.locator("#account .job").evaluate("(job) => job.scrollWidth <= job.clientWidth && job.querySelector('#code').offsetWidth > 120")
+    for act_name in ("forget", "recovery", "add-passkey"):
+        expect(second.locator(f'[data-act="{act_name}"]')).to_have_count(0)
+    later(second)
+    expect(second.locator(SAVED)).to_have_count(1)
+
+    # The recovery code, on a phone that's signed in already, opens the rest.
+    second.fill("#code", recovery)
+    act(second, "Use code")
+    act(second, "Make a passkey")
+    finish_passkey(second)
+    expect(second.locator('[data-act="forget"]')).to_have_count(1)
+    expect(body).not_to_contain_text("This phone was added with a code.")
+    dump = server.dump()
+    assert (len(dump["accounts"]), len(dump["passkeys"]), len(dump["sessions"])) == (1, 2, 2)
+
+
+def test_asks_for_the_passkey_again_after_a_while(phone, server):
+    page = phone()
+    save(page, TORONTO, MONTREAL)
+    sign_up(page)
+    first = code_from(page, "Get a recovery code")
+    later(page)
+    page.evaluate("""() => {
+      window.used = 0;
+      const get = navigator.credentials.get.bind(navigator.credentials);
+      navigator.credentials.get = (options) => { window.used += 1; return get(options); };
+    }""")
+    second = code_from(page, "Replace your recovery code")
+    assert page.evaluate("window.used") == 1
+    assert first != second
+    third = code_from(page, "Replace your recovery code")  # not again so soon
+    assert page.evaluate("window.used") == 1
+    assert len(server.dump()["sessions"]) == 1
+    new = phone()
+    enter(new, second)
+    expect(new.locator(NEWS)).to_contain_text("That code isn't right")
+    new.fill("#code", third)
+    act(new, "Use code")
+    expect(new.locator(SAVED)).to_have_count(1)
+
+    later(page)
+    act(page, "Delete account")
+    act(page, "Yes, delete it for every phone")
+    expect(page.locator(NEWS)).to_contain_text("Your account is deleted.")
+    assert page.evaluate("window.used") == 2
+    assert not server.dump()["accounts"]
+
+
+def test_wont_mix_up_two_accounts(phone, server):
+    first, second = phone(), phone()
+    save(first, TORONTO, MONTREAL)
+    sign_up(first)
+    sign_up(second)
+    theirs = code_from(second, "Get a recovery code")
+    third = phone()
+    enter(third, code_from(first, "Add another phone"))
+    expect(third.locator(SAVED)).to_have_count(1)
+    third.fill("#code", theirs)
+    act(third, "Use code")
+    expect(third.locator(NEWS)).to_have_text("That's for another account. Sign out on this phone first to use it.")
+    catch_up(third)
+    expect(third.locator("#account-body")).to_contain_text("Your trips are saved to your account")
+    assert len(server.dump()["items"]) == 1
+
+
+def test_an_account_of_the_old_kind_says_to_make_a_new_one(phone, server):
+    page = phone()
+    save(page, TORONTO, MONTREAL)
+    page.evaluate("""localStorage.setItem('road-trip-weather:account', '{"token":"old","key":"old","since":3,"sent":{},"gone":{}}')""")
+    page.reload()
+    expect(page.locator("#kept")).to_have_text("Kept in this browser only.")
+    page.click("#account-open")
+    expect(page.locator("#account-body")).to_contain_text("Accounts have moved, so yours needs making again.")
+    page.click("#account-close")
+    sign_up(page)
+    assert len(server.dump()["items"]) == 1
+    assert '"road-trip-weather:account"' not in stored(page)
