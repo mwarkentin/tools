@@ -6,10 +6,11 @@ on [tools](https://tools.michaelwarkentin.com) and
 there's no name, email or password. This Worker checks passkeys and keeps each
 site's saved items, which arrive encrypted.
 
-**Nothing uses it yet.** It takes over from the saved trips Worker (`trips/`),
-which Road trip weather uses until it's moved here; then games can join.
+Road trip weather keeps its saved trips here. No game uses it yet. It took over
+from the saved trips Worker (`trips/`), whose accounts didn't come along: people
+make a new one, and the trips on their phone go into it.
 
-It's to answer at `account.michaelwarkentin.com`, to our own pages only.
+It answers at `account.michaelwarkentin.com`, to our own pages only.
 `accounts.js` lists its requests, `keys.js` is how pages encrypt what they send,
 and `worker.js` is only the way in, since Cloudflare takes anything else a
 Worker's main file exports for a handler.
@@ -42,8 +43,10 @@ a mistake on one site mustn't give away the other's:
 - **Sessions are for one site.** The Worker goes by the page's origin (`SITES`),
   not by anything the page says. A session made on games is refused from tools,
   and reads, changes and forgets only games' items.
-- **A page keeps only its site's key,** never the account's. It has the account's
-  for as long as it takes to use a passkey or the recovery code, then lets it go.
+- **A page keeps only its site's key,** never the account's. After a passkey or
+  the recovery code is used it holds the account's in memory, for the ten minutes
+  that counts for at most, and never in `localStorage`. So a passkey that won't
+  give its secret as it's made is used once more before the account is made.
 - **What reaches the whole account needs a passkey,** or the recovery code, used
   in the last ten minutes: adding a passkey, making a recovery code, and
   forgetting anything. Otherwise the answer is 428, and the page has them sign in
@@ -95,9 +98,10 @@ Two kinds of test copy (`wrangler.preview.toml`), both for the previews of tools
 and games only:
 
 - `https://main-accounts-preview.mwarkentin.workers.dev` is always there. **Deploy
-  accounts** keeps it as the live one is. It's what games' previews can use.
+  accounts** keeps it as the live one is. Tools' previews use it, and games' can.
 - `https://pr-<number>-accounts-preview.mwarkentin.workers.dev` is for a pull
-  request here that changes `accounts/`, and goes when that closes.
+  request here that changes `accounts/`, whose copy of the site uses it, and goes
+  when that closes.
 
 They share a database of test accounts, so a passkey made in one works in the
 others, and a pull request's migrations reach them all. Passkeys there are for
@@ -107,8 +111,10 @@ others, and a pull request's migrations reach them all. Passkeys there are for
 
 ```sh
 cd accounts && npm ci && npm test   # the Worker, with real signatures, and keys.js
+uv run pytest tests/test_road_trip_weather_account.py   # a page and the Worker together
 ```
 
-`pytest` runs them too (`tests/test_accounts_worker.py`). Cloudflare's own
+`pytest` runs the first too (`tests/test_accounts_worker.py`). `test/serve.js`
+runs the Worker over a database in memory, for the second. Cloudflare's own
 runtime can differ from Node: try `npx wrangler@4.151.0 dev` before changing how
 it's put together.

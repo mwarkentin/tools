@@ -36,12 +36,12 @@ Cloudflare Worker with only static assets (`site/`, see `site/README.md`).
 - `reports/`: the Worker behind Road trip weather's 511 road reports,
   which keeps the 511 sites' keys and fetches them on a schedule. See
   `reports/README.md`.
-- `trips/`: the Worker that keeps Road trip weather's saved trips for people
-  who sign in with a passkey, encrypted on their devices. See
-  `trips/README.md`.
-- `accounts/`: the Worker for one passkey account across tools and games, which
-  is to take over from `trips/`. Nothing uses it yet. See `accounts/README.md`.
-  These two are the only parts of the repo with npm dependencies.
+- `accounts/`: the Worker for one passkey account across tools and games. It
+  keeps what each site saves, encrypted on people's devices: so far, Road trip
+  weather's saved trips. See `accounts/README.md`.
+- `trips/`: the Worker that kept saved trips before `accounts/`. Nothing uses it
+  now, and it goes once everyone's trips have moved. These two are the only
+  parts of the repo with npm dependencies.
 - `preview/`: the Worker that serves each pull request's preview of the site.
   The Preview workflow comments with its link; see Previews in
   `site/README.md`.
@@ -157,16 +157,15 @@ network access.
   site of its own, `tools-actions`, so page views stay as they are. A name
   says only that something happened: never add a place, a time, a number or
   anything typed to one, and never build one from input.
-- Road trip weather's account (`trips/`) must never send the server anything it
-  can read about a trip. Seal whatever is added to one with the account's key
-  first, and never send the key, a code or a passkey's PRF result.
+- A page with an account (`accounts/`; so far Road trip weather) must never send
+  the server anything it can read. Seal whatever is added to an item with the
+  site's key first, and never send a key, a code or a passkey's PRF result.
   `tests/test_road_trip_weather_account.py` fails if a place, a coordinate, a
-  code or the key reaches it. The key and the account's token are in
-  `localStorage`, like the trips themselves, so any tool here could read them.
-- The same goes for the accounts Worker (`accounts/`), for every site's items. A
-  page keeps only its own site's key and token, never the account's key, and
-  copies `accounts/keys.js` as it is: changing how a key or box is made locks
-  people out.
+  code or a key reaches it. Tools' key and token are in `localStorage`, like the
+  trips themselves, so any tool here could read them. Never keep the account's
+  own key there: it opens games' too, so it stays in the page's memory.
+- Copy `accounts/keys.js` into a page as it is, between `BEGIN KEYS` and `END
+  KEYS`: changing how a key or box is made locks people out.
 
 ## APIs that work from the browser
 

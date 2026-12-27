@@ -45,3 +45,11 @@ def test_previews_never_share_with_the_real_one():
     assert sites(previews["vars"]).keys() == {"tools", "games"}
     assert all(origin.endswith("-preview.mwarkentin.workers.dev") for origin in sites(previews["vars"]).values())
     assert (real["vars"]["RP_ID"], previews["vars"]["RP_ID"]) == ("michaelwarkentin.com", "mwarkentin.workers.dev")
+
+
+def test_road_trip_weather_makes_the_same_keys():
+    """A page's copy that differed would lock people out."""
+    keys = (ACCOUNTS / "keys.js").read_text()
+    page = (ROOT / "road-trip-weather.html").read_text()
+    copied = page.split("// BEGIN KEYS")[1].split("\n", 1)[1].split("// END KEYS")[0]
+    assert copied.strip() == keys[keys.index("const bytes =") :].replace("export ", "").strip()

@@ -100,10 +100,10 @@
   #account-news:empty { display: none; }
   #account-body > p:first-child { margin-top: 12px; }
   #account .stack { display: grid; gap: 8px; margin-top: 14px; }
-  #account .stack button, #account .job button { width: 100%; }
+  #account .stack button, #account .job > button { width: 100%; }
   #account .go { background: var(--fg); color: var(--bg); }
   #account .job, #account .shown-code { margin-top: 14px; padding: 14px; border-radius: 8px; background: var(--soft); }
-  #account .job button { margin-top: 10px; }
+  #account .job > button, #account .job .code-row { margin-top: 10px; }
   #account output { display: block; margin-top: 10px; font: 600 1.35rem/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; text-align: center; overflow-wrap: anywhere; }
   #account .note { margin-top: 14px; }
   .code-row { display: flex; gap: 8px; margin-top: 8px; }
@@ -2569,22 +2569,77 @@ addEventListener('storage', ({ key, newValue }) => {
 });
 
 // ---- An account: saved trips on more than one phone ----
-// Signing in with a passkey keeps the saved trips in step with the trips
-// Worker (trips/ in the repo). They're encrypted here first, with a key it
-// never sees: it holds that key only wrapped, by a secret each passkey can make
-// (the PRF extension) or by one that comes from a code.
+// Signing in with a passkey keeps the saved trips in step with the accounts
+// Worker (accounts/ in the repo), which games can use the same passkey for.
+// They're encrypted here first, with a key it never sees. That's tools' own key,
+// made from the account's, which is only held in memory, never kept.
 
-const PREVIEW = location.hostname.match(/^(pr-\d+)-tools-preview(\..+\.workers\.dev)$/);
-const TRIPS_URL = PREVIEW ? `https://${PREVIEW[1]}-tools-trips-preview${PREVIEW[2]}` : 'https://trips.michaelwarkentin.com';
-const ACCOUNT_KEY = `${STORAGE_KEY}:account`;
-const PRF_INPUT = new TextEncoder().encode('road-trip-weather saved trips');
+// BEGIN KEYS: a copy of accounts/keys.js, which says why (a test checks)
+const bytes = (text) => new TextEncoder().encode(text);
+const CONTEXT = bytes('michaelwarkentin.com account');
+
+// What to ask a passkey for, by WebAuthn's PRF extension:
+// { prf: { eval: { first: PRF_INPUT } } }.
+const PRF_INPUT = CONTEXT;
+
+async function derived(secret, info) {
+  const base = await crypto.subtle.importKey('raw', secret, 'HKDF', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: CONTEXT, info: bytes(info) }, base, 256));
+}
+
+// The key a passkey wraps the account's with, from what it gave.
+const passkeyKey = (secret) => derived(secret, 'passkey');
+
+// A site's own key: tools or games, as the Worker's SITES names them.
+const siteKey = (accountKey, site) => derived(accountKey, `site ${site}`);
+
+// A code's name, to find it by, and its key, which stays on the page. It's slow
+// on purpose, so that trying every code would take far too long.
+async function codeKeys(code) {
+  const base = await crypto.subtle.importKey('raw', bytes(code), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: CONTEXT, iterations: 600000 }, base, 384);
+  return { id: toBase64url(bits.slice(0, 16)), key: new Uint8Array(bits.slice(16)) };
+}
+
+// What each box holds is sealed in with it, so that one can't be passed off as
+// another: the account's key, for a passkey or the recovery code; a site's key,
+// for a code that adds a phone to that site; and what a site has saved.
+const WRAP = 'account key for passkey';
+const RECOVERY = 'account key for recovery';
+const joinFor = (site) => `site key for ${site}`;
+const itemFor = (site, id) => `item ${site} ${id}`;
+
+const aesKey = (key) => crypto.subtle.importKey('raw', key, 'AES-GCM', false, ['encrypt', 'decrypt']);
+
+async function seal(key, plain, purpose, iv = crypto.getRandomValues(new Uint8Array(12))) {
+  const sealed = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: bytes(purpose) }, await aesKey(key), plain);
+  return toBase64url([...iv, ...new Uint8Array(sealed)]);
+}
+
+async function unseal(key, box, purpose) {
+  const all = fromBase64url(box);
+  return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: all.slice(0, 12), additionalData: bytes(purpose) }, await aesKey(key), all.slice(12)));
+}
+
+const toBase64url = (value) => btoa(Array.from(new Uint8Array(value), (byte) => String.fromCharCode(byte)).join('')).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const fromBase64url = (text) => Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), (character) => character.charCodeAt(0));
+// END KEYS
+
+const PREVIEW = location.hostname.match(/^pr-\d+-tools-preview\.(.+\.workers\.dev)$/);
+const ACCOUNTS_URL = PREVIEW ? `https://main-accounts-preview.${PREVIEW[1]}` : 'https://account.michaelwarkentin.com';
+const SITE = 'tools';
+const ACCOUNT_KEY = `${STORAGE_KEY}:site-account`;
+// The account from before games could share it, kept by another Worker (trips/).
+const OLD_ACCOUNT_KEY = `${STORAGE_KEY}:account`;
+const ITEM = `${STORAGE_KEY}_`; // what trips' names start with there, among other tools' items
 const CODE_LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // none that look like another
 const [JOIN_LENGTH, RECOVERY_LENGTH] = [12, 20];
 
-// { token, key, passkey, wrapped, since, sent, gone, synced, failed, recovery }:
-// passkey is this phone's, if it has one, and wrapped whether it can open the
-// trips yet; since is the version last heard; sent, when each trip that's in
-// step last changed; and gone, when each one removed here was.
+// { id, token, key, passkey, opens, since, sent, gone, synced, failed, recovery }:
+// id is the account's and key is tools' own; passkey is this phone's, if it has
+// one, and opens whether that can open the account; since is the version last
+// heard; sent, when each trip that's in step last changed; and gone, when each
+// one removed here was.
 function account() {
   try {
     return JSON.parse(localStorage.getItem(ACCOUNT_KEY));
@@ -2602,11 +2657,17 @@ function changeAccount(changes) {
   }
 }
 
-async function askTrips(path, body = {}) {
-  const token = account()?.token;
+// What a passkey or the recovery code has shown lately: { id, key, until }, with
+// the account's own key, or none if the passkey couldn't open it. The Worker
+// takes it as proof for ten minutes, and it goes with the page.
+let whole = null;
+const proved = () => (whole && whole.id === account()?.id && Date.now() < whole.until ? whole : null);
+const prove = (id, key) => { whole = { id, key, until: Date.now() + 9 * 60000 }; };
+
+async function askAccount(path, body = {}, token = account()?.token) {
   let response;
   try {
-    response = await fetch(`${TRIPS_URL}/v1/${path}`, {
+    response = await fetch(`${ACCOUNTS_URL}/v1/${path}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }) },
       body: JSON.stringify(body),
@@ -2617,38 +2678,25 @@ async function askTrips(path, body = {}) {
   }
   if (response.ok) return response.json();
   const { error } = await response.json().catch(() => ({}));
+  if (response.status === 428) whole = null;
   throw Object.assign(new Error(`Your account couldn't do that (${error ?? response.status}).`), { status: response.status });
 }
 
-const toBase64url = (bytes) => btoa(Array.from(new Uint8Array(bytes), (byte) => String.fromCharCode(byte)).join('')).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-const fromBase64url = (text) => Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), (character) => character.charCodeAt(0));
-const aesKey = (bytes) => crypto.subtle.importKey('raw', bytes, 'AES-GCM', false, ['encrypt', 'decrypt']);
-
-// What a box is for is sealed in with it, so that one can't be passed off as another.
-async function seal(key, bytes, purpose) {
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const sealed = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(purpose) }, await aesKey(key), bytes);
-  return toBase64url([...iv, ...new Uint8Array(sealed)]);
-}
-
-async function unseal(key, box, purpose) {
-  const bytes = fromBase64url(box);
-  return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes.slice(0, 12), additionalData: new TextEncoder().encode(purpose) }, await aesKey(key), bytes.slice(12)));
-}
-
-async function secretFromPasskey(credential) {
-  const secret = credential.getClientExtensionResults().prf?.results?.first;
-  if (!secret) return null;
-  const base = await crypto.subtle.importKey('raw', secret, 'HKDF', false, ['deriveBits']);
-  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(), info: PRF_INPUT }, base, 256));
-}
-
-// A code's name, to find it by, and its secret, which stays here. It's slow on
-// purpose, so that trying every code would take far too long.
-async function secretFromCode(code) {
-  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(code), 'PBKDF2', false, ['deriveBits']);
-  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: PRF_INPUT, iterations: 600000 }, base, 384);
-  return { id: toBase64url(bits.slice(0, 16)), secret: new Uint8Array(bits.slice(16)) };
+// Starts using a session. One for the account that's signed in already, from
+// using its passkey again, takes the last one's place.
+async function enter({ account: id, token }, changes) {
+  const mine = account();
+  if (mine && mine.id !== id) {
+    await askAccount('sign-out', {}, token).catch(() => {});
+    throw new Error("That's for another account. Sign out on this phone first to use it.");
+  }
+  if (mine) await askAccount('sign-out').catch(() => {});
+  changeAccount({ ...(!mine && { passkey: null, opens: false, since: 0, sent: {}, gone: {} }), id, token, ...changes });
+  try {
+    localStorage.removeItem(OLD_ACCOUNT_KEY);
+  } catch {
+    // Only the note about it would show again.
+  }
 }
 
 function newCode(length) {
@@ -2661,6 +2709,11 @@ function newCode(length) {
 }
 const inFours = (code) => code.match(/.{1,4}/g).join('-');
 
+const PRF = { prf: { eval: { first: PRF_INPUT } } };
+const secretFrom = async (credential) => {
+  const secret = credential.getClientExtensionResults().prf?.results?.first;
+  return secret ? passkeyKey(secret) : null;
+};
 const withBytes = (known = []) => known.map(({ id, ...rest }) => ({ ...rest, id: fromBase64url(id) }));
 const forServer = (credential, parts) => ({
   id: credential.id,
@@ -2673,78 +2726,105 @@ const forServer = (credential, parts) => ({
 // Some password managers refuse a passkey for a while after it was last used.
 function passkeyProblem(error) {
   if (error.name === 'NotAllowedError') return new Error("The passkey wasn't used. If you didn't cancel it, wait half a minute and try again, or use a code.");
-  if (error.name === 'InvalidStateError') return new Error('This phone already has a passkey for these trips.');
+  if (error.name === 'InvalidStateError') return new Error('This phone already has a passkey for this account.');
   return error instanceof DOMException ? new Error(`The passkey didn't work (${error.name}).`) : error;
 }
 
+// Uses one of these passkeys, or any that's for this site.
+const usePasskey = (options, ids = []) => navigator.credentials.get({
+  publicKey: { ...options, allowCredentials: ids.map((id) => ({ type: 'public-key', id: fromBase64url(id) })), userVerification: 'required', extensions: PRF },
+}).catch((error) => { throw passkeyProblem(error); });
+
+// A passkey made here that the server hasn't been told of yet, since it hasn't
+// given its secret: { ceremony, options, credential, answer, key }.
+let unfinished = null;
+
 // Makes a passkey: for a new account, or for the one that's signed in.
 async function makePasskey() {
-  const { ceremony, options } = await askTrips('passkeys/start');
+  const mine = account();
+  if (mine && !proved()?.key) throw new Error('Use your recovery code first, then make a passkey.');
+  const key = mine ? proved().key : crypto.getRandomValues(new Uint8Array(32));
+  const { ceremony, options } = await askAccount('passkeys/start');
   const credential = await navigator.credentials.create({
     publicKey: {
       ...options,
       challenge: fromBase64url(options.challenge),
       user: { ...options.user, id: fromBase64url(options.user.id) },
       excludeCredentials: withBytes(options.excludeCredentials),
-      extensions: { prf: { eval: { first: PRF_INPUT } } },
+      extensions: PRF,
     },
   }).catch((error) => { throw passkeyProblem(error); });
-  const key = account()?.key ?? toBase64url(crypto.getRandomValues(new Uint8Array(32)));
-  const secret = await secretFromPasskey(credential);
-  const wrap = secret && await seal(secret, fromBase64url(key), 'passkey');
   const answer = forServer(credential, ['clientDataJSON', 'attestationObject']);
   answer.response.transports = credential.response.getTransports?.() ?? [];
-  const { token } = await askTrips('passkeys', { ceremony, credential: answer, wrap });
-  changeAccount({ ...(token && { token, key, since: 0, sent: {}, gone: {} }), passkey: credential.id, wrapped: Boolean(wrap) });
+  unfinished = { ceremony, answer, key, rpId: options.rp.id };
+  const secret = await secretFrom(credential);
+  if (secret) await keepPasskey(secret);
 }
 
 // Not every passkey gives its secret as it's made, so this uses it once more for that.
 async function finishPasskey() {
-  const { passkey, key } = account();
-  const credential = await navigator.credentials.get({
-    publicKey: {
-      ...(PREVIEW && { rpId: PREVIEW[2].slice(1) }),
-      ...(location.hostname.endsWith('michaelwarkentin.com') && { rpId: 'michaelwarkentin.com' }),
-      challenge: crypto.getRandomValues(new Uint8Array(32)),
-      allowCredentials: [{ type: 'public-key', id: fromBase64url(passkey) }],
-      userVerification: 'required',
-      extensions: { prf: { eval: { first: PRF_INPUT } } },
-    },
-  }).catch((error) => { throw passkeyProblem(error); });
-  const secret = await secretFromPasskey(credential);
-  if (!secret) throw new Error("This passkey can't open your trips on another phone. Keep a recovery code instead, or make a passkey with another app, like Apple Passwords.");
-  await askTrips('passkeys/wrap', { passkey, wrap: await seal(secret, fromBase64url(key), 'passkey') });
-  changeAccount({ wrapped: true });
+  const { answer, rpId } = unfinished;
+  const secret = await secretFrom(await usePasskey({ rpId, challenge: crypto.getRandomValues(new Uint8Array(32)) }, [answer.id]));
+  await keepPasskey(secret);
+  if (!secret) throw new Error("This passkey can't open your trips on another phone. Get a recovery code too, or make a passkey with another app, like Apple Passwords.");
+}
+
+async function keepPasskey(secret) {
+  const { ceremony, answer, key } = unfinished;
+  const made = await askAccount('passkeys', { ceremony, credential: answer, wrap: secret && await seal(secret, key, WRAP) }).catch((error) => {
+    if (!error.status) throw error; // not reached, so it can be tried again
+    unfinished = null;
+    throw error.status === 410 ? new Error('That took too long, so the passkey wasn’t set up. Delete it from your phone’s passwords, then try again.') : error;
+  });
+  unfinished = null;
+  const changes = { passkey: answer.id, opens: Boolean(secret) };
+  if (made.token) {
+    await enter(made, { key: toBase64url(await siteKey(key, SITE)), ...changes });
+    prove(made.account, key);
+  } else changeAccount(changes);
 }
 
 async function signIn() {
-  const { ceremony, options } = await askTrips('sign-in/start');
-  const credential = await navigator.credentials.get({
-    publicKey: { ...options, challenge: fromBase64url(options.challenge), allowCredentials: [], extensions: { prf: { eval: { first: PRF_INPUT } } } },
-  }).catch((error) => { throw passkeyProblem(error); });
-  const secret = await secretFromPasskey(credential);
-  const { token, wrap } = await askTrips('sign-in', { ceremony, credential: forServer(credential, ['clientDataJSON', 'authenticatorData', 'signature', 'userHandle']) })
-    .catch((error) => { throw error.status === 404 ? new Error('No trips are saved with that passkey.') : error; });
-  if (!wrap || !secret) throw new Error("That passkey can't open your trips. Use a code from your other phone, or your recovery code.");
-  const key = await unseal(secret, wrap, 'passkey');
-  changeAccount({ token, key: toBase64url(key), passkey: credential.id, wrapped: true, since: 0, sent: {}, gone: {} });
+  const mine = account();
+  const { ceremony, options } = await askAccount('sign-in/start');
+  const credential = await usePasskey({ ...options, challenge: fromBase64url(options.challenge) }, mine?.passkey ? [mine.passkey] : []);
+  const secret = await secretFrom(credential);
+  // With no token, so the last session is there still if this turns out to be for another account.
+  const found = await askAccount('sign-in', { ceremony, credential: forServer(credential, ['clientDataJSON', 'authenticatorData', 'signature', 'userHandle']) }, null)
+    .catch((error) => { throw error.status === 404 ? new Error('There’s no account with that passkey. One called “My trips” was for the old kind: choose “My account”, or create an account.') : error; });
+  const key = found.wrap && secret && await unseal(secret, found.wrap, WRAP);
+  if (!key && !mine) {
+    await askAccount('sign-out', {}, found.token).catch(() => {});
+    throw new Error("That passkey can't open your trips. Use a code from your other phone, or your recovery code.");
+  }
+  await enter(found, { ...(key && { key: toBase64url(await siteKey(key, SITE)) }), passkey: credential.id, opens: Boolean(key) });
+  prove(found.account, key);
 }
 
 async function makeCode(kind) {
+  if (kind === 'recovery' && !proved()?.key) await signIn();
+  if (kind === 'recovery' && !proved()?.key) throw new Error("That passkey can't open your account, so it can't make a recovery code.");
   const code = newCode(kind === 'join' ? JOIN_LENGTH : RECOVERY_LENGTH);
-  const { id, secret } = await secretFromCode(code);
-  const { expires } = await askTrips('codes', { kind, id, box: await seal(secret, fromBase64url(account().key), 'code') });
+  const { id, key } = await codeKeys(code);
+  const box = kind === 'join' ? await seal(key, fromBase64url(account().key), joinFor(SITE)) : await seal(key, proved().key, RECOVERY);
+  const { expires } = await askAccount('codes', { kind, id, box });
   if (kind === 'recovery') changeAccount({ recovery: true });
   return { kind, code: inFours(code), expires };
 }
 
+// A code from another phone brings tools' key, and the recovery code the account's.
 async function useCode(typed) {
   const code = typed.toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (![JOIN_LENGTH, RECOVERY_LENGTH].includes(code.length)) throw new Error(`A code has ${JOIN_LENGTH} letters and numbers, or ${RECOVERY_LENGTH} for a recovery code. That's ${code.length}.`);
-  const { id, secret } = await secretFromCode(code);
-  const { token, box } = await askTrips('codes/use', { id })
+  const { id, key } = await codeKeys(code);
+  const found = await askAccount('codes/use', { id }, null)
     .catch((error) => { throw error.status === 404 ? new Error("That code isn't right, or it has run out. Codes for adding a phone last ten minutes.") : error; });
-  changeAccount({ token, key: toBase64url(await unseal(secret, box, 'code')), passkey: null, wrapped: false, since: 0, sent: {}, gone: {} });
+  if (found.kind === 'join') await enter(found, { key: toBase64url(await unseal(key, found.box, joinFor(SITE))) });
+  else {
+    const accountKey = await unseal(key, found.box, RECOVERY);
+    await enter(found, { key: toBase64url(await siteKey(accountKey, SITE)) });
+    prove(found.account, accountKey);
+  }
 }
 
 // When a trip changed, always later than the last time.
@@ -2777,13 +2857,15 @@ function syncTrips() {
 async function syncOnce() {
   const { token, key: text, since, sent, gone } = account();
   const key = fromBase64url(text);
+  const open = (id, box) => unseal(key, box, itemFor(SITE, id)).then((plain) => JSON.parse(new TextDecoder().decode(plain)), () => null);
   const changed = savedTrips().filter(({ id, at = 0 }) => at > (sent[id] ?? -1));
   try {
-    const trips = await Promise.all(changed.map(async ({ at = 0, id, ...trip }) => ({ id, at, box: await seal(key, new TextEncoder().encode(JSON.stringify(trip)), `trip ${id}`) })));
-    const reply = await askTrips('sync', { since, trips: [...trips, ...Object.entries(gone).map(([id, at]) => ({ id, at, box: null }))] });
-    const heard = await Promise.all(reply.trips.map(async ({ id, at, box }) => {
-      const trip = box && await unseal(key, box, `trip ${id}`).then((bytes) => JSON.parse(new TextDecoder().decode(bytes)), () => null);
-      return box && !trip ? null : { id, at, trip };
+    const trips = await Promise.all(changed.map(async ({ at = 0, id, ...trip }) => ({ id, at, box: await seal(key, bytes(JSON.stringify(trip)), itemFor(SITE, ITEM + id)) })));
+    const items = [...trips, ...Object.entries(gone).map(([id, at]) => ({ id, at, box: null }))].map(({ id, ...item }) => ({ id: ITEM + id, ...item }));
+    const reply = await askAccount('sync', { since, items });
+    const heard = await Promise.all(reply.items.filter(({ id }) => id.startsWith(ITEM)).map(async ({ id, at, box }) => {
+      const trip = box && await open(id, box);
+      return box && !trip ? null : { id: id.slice(ITEM.length), at, trip };
     }));
     const mine = account();
     if (mine?.token !== token) return; // signed out meanwhile, or in to another
@@ -2824,13 +2906,23 @@ function drawAccount() {
   const mine = account();
   const button = (act, text, kind = 'plain') => `<button type="button" class="${kind}" data-act="${act}">${text}</button>`;
   const canPasskey = Boolean(window.PublicKeyCredential);
+  const codeRow = (label = '') => `<div class="code-row"><input id="code" ${label && `aria-label="${label}"`} autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD-EFGH-JKMN">${button('use-code', 'Use code')}</div>`;
+  const finish = `<p>Use your passkey once more to finish setting it up.</p>${button('finish', 'Finish setting up', 'go')}`;
   let html;
-  if (!mine) {
-    html = `<p>Save your trips to an account, and they're on your other phone too, or a new one. It takes a passkey: no name, email or password.</p>
+  if (!mine && unfinished) html = `<div class="job">${finish}</div>`;
+  else if (!mine) {
+    let old = false;
+    try {
+      old = Boolean(localStorage.getItem(OLD_ACCOUNT_KEY));
+    } catch {
+      // Nothing to say, then.
+    }
+    html = `${old ? '<p><strong>Accounts have moved, so yours needs making again.</strong> The trips on this phone go straight into the new one.</p>' : ''}
+      <p>Save your trips to an account, and they're on your other phone too, or a new one. It takes a passkey: no name, email or password.</p>
       ${canPasskey ? `<div class="stack">${button('sign-up', 'Create an account', 'go')}${button('sign-in', 'Sign in')}</div>` : "<p>This browser doesn't have passkeys, so sign in with a code.</p>"}
       <h3><label for="code">Have a code?</label></h3>
       <p>From your other phone, or the recovery code you saved.</p>
-      <div class="code-row"><input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD-EFGH-JKMN">${button('use-code', 'Use code')}</div>
+      ${codeRow()}
       <p class="note">Trips are encrypted on your phone before they're sent, so nobody else can read them, the server included. Where you are is never sent.</p>`;
   } else {
     const state = mine.failed ? "Your latest changes aren't saved to your account yet. This page will keep trying." : mine.synced ? `Your trips are saved to your account, last checked at ${clock(mine.synced, HERE_ZONE)}.` : 'Getting your trips…';
@@ -2841,14 +2933,20 @@ function drawAccount() {
         : 'Your recovery code. Keep it somewhere safe, like a password manager: it won’t be shown again.'}</p>
         <output>${shownCode.code}</output><div class="stack">${button('copy-code', 'Copy code')}${button('hide-code', 'Done')}</div></div>`;
     } else {
+      // One added with a code has the trips, but not the account to go with them.
+      const holds = proved();
       const jobs = [];
-      if (canPasskey && !mine.passkey) jobs.push(`<p>Make a passkey here, to sign in without a code next time.</p>${button('add-passkey', 'Make a passkey', 'go')}`);
-      if (mine.passkey && !mine.wrapped) jobs.push(`<p>Use your passkey once more to finish setting it up.</p>${button('finish', 'Finish setting up', 'go')}`);
-      if (mine.synced && !mine.recovery) jobs.push(`<p>Save a recovery code. If you lose your passkeys and phones, nothing else can bring your trips back.</p>${button('recovery', 'Get a recovery code', jobs.length ? 'plain' : 'go')}`);
+      if (unfinished) jobs.push(finish);
+      else if (!mine.passkey && holds?.key && canPasskey) jobs.push(`<p>Make a passkey here, to sign in without a code next time.</p>${button('add-passkey', 'Make a passkey', 'go')}`);
+      else if (!mine.opens && !holds?.key) {
+        jobs.push(`<p>This phone was added with a code. If your passkey is on it too, use it, so you can sign in here again. If not, your recovery code lets you make one.</p>
+          ${canPasskey ? button('sign-in', 'Use your passkey') : ''}${codeRow('Recovery code')}`);
+      }
+      if (mine.synced && !mine.recovery && (mine.opens || holds?.key)) jobs.push(`<p>Save a recovery code. If you lose your passkeys and phones, nothing else can bring your trips back.</p>${button('recovery', 'Get a recovery code', jobs.length ? 'plain' : 'go')}`);
       html += jobs.map((job) => `<div class="job">${job}</div>`).join('');
-      html += `<div class="stack">${button('join', 'Add another phone')}${mine.recovery ? button('recovery', 'Replace your recovery code') : ''}${button('sign-out', 'Sign out on this phone')}
-        ${button('forget', sure ? 'Yes, delete it for every phone' : 'Delete account')}</div>
-        <p class="note">${sure ? 'This deletes the account and its trips from the server. Each phone keeps the trips it has.' : 'Anyone you add can see and change these trips.'}</p>`;
+      html += `<div class="stack">${button('join', 'Add another phone')}${mine.recovery && (mine.opens || holds?.key) ? button('recovery', 'Replace your recovery code') : ''}${button('sign-out', 'Sign out on this phone')}
+        ${mine.passkey || holds ? button('forget', sure ? 'Yes, delete it for every phone' : 'Delete account') : ''}</div>
+        <p class="note">${sure ? 'This deletes the account and everything saved in it from the server. Each phone keeps the trips it has.' : 'Anyone you add can see and change these trips.'}</p>`;
     }
   }
   if ($('account-body').dataset.shown !== html) $('account-body').innerHTML = $('account-body').dataset.shown = html;
@@ -2869,8 +2967,9 @@ const accountActions = {
     accountNews = 'Copied.';
   },
   async 'sign-out'() {
-    await askTrips('sign-out').catch((error) => { if (error.status !== 401) throw error; });
+    await askAccount('sign-out').catch((error) => { if (error.status !== 401) throw error; });
     changeAccount(null);
+    whole = unfinished = null;
     accountNews = 'Signed out. Trips saved on this phone are still here.';
   },
   async forget() {
@@ -2878,8 +2977,10 @@ const accountActions = {
       sure = true;
       return;
     }
-    await askTrips('forget');
+    if (!proved()) await signIn();
+    await askAccount('forget', { what: 'account' });
     changeAccount(null);
+    whole = unfinished = null;
     accountNews = 'Your account is deleted. Trips saved on this phone are still here.';
   },
 };
@@ -2892,10 +2993,11 @@ async function onAccount(act) {
   for (const button of buttons) button.disabled = true;
   try {
     await accountActions[act]();
-    if (['sign-up', 'sign-in', 'use-code'].includes(act)) syncTrips();
   } catch (error) {
     accountNews = error.message;
   }
+  // Even with something to say: finishing a passkey can sign in and still fall short.
+  if (['sign-up', 'finish', 'sign-in', 'use-code'].includes(act)) syncTrips();
   for (const button of buttons) button.disabled = false;
   if (!account()) shownCode = null;
   drawAccount();

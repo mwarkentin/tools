@@ -8,10 +8,11 @@ name: Preview
 # kept up to date. The Preview is deleted when the pull request closes. See
 # "Previews" in site/README.md.
 #
-# One that changes the saved trips Worker (trips/) or Road trip weather, which
-# uses it, gets a copy of that Worker too, with test trips
-# (trips/wrangler.preview.toml). The site's copy finds it by its number. One
-# that changes the accounts Worker (accounts/) gets a copy of that, the same way.
+# Road trip weather's account works there with the accounts Worker's test copy,
+# which is always there (accounts/wrangler.preview.toml). One that changes that
+# Worker (accounts/) gets a copy of its own, and its copy of the site uses that.
+# One that changes the saved trips Worker (trips/), which nothing uses any more,
+# gets a copy of that too.
 
 on:
   pull_request:
@@ -87,7 +88,7 @@ jobs:
         id: trips
         if: steps.open.outputs.open == 'true' && vars.TRIPS_PREVIEWS_DB_ID != ''
         run: |
-          changed="$(git diff --name-only HEAD^1 HEAD -- trips road-trip-weather.html)"
+          changed="$(git diff --name-only HEAD^1 HEAD -- trips)"
           echo "needed=$([ -n "$changed" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
       - name: Create or update the saved trips Worker's Preview
         if: steps.trips.outputs.needed == 'true'
@@ -122,6 +123,8 @@ jobs:
           sed -i "s/^database_id = \"ACCOUNTS_PREVIEWS_DB_ID\"$/database_id = \"$DB_ID\"/" wrangler.preview.toml
           npx --yes wrangler@4.151.0 d1 migrations apply accounts-previews --remote --config wrangler.preview.toml
           npx --yes wrangler@4.151.0 preview --config wrangler.preview.toml --name "$PREVIEW" --message "$SHA"
+          sed -i "s#//main-accounts-preview\.#//$PREVIEW-accounts-preview.#" ../_site/road-trip-weather.html
+          grep -q "//$PREVIEW-accounts-preview\." ../_site/road-trip-weather.html
 
       - name: Create or update the Preview
         id: preview
