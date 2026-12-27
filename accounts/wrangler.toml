@@ -26,6 +26,9 @@ SITES = "tools=https://tools.michaelwarkentin.com,games=https://games.michaelwar
 # Whose passkeys these are: the parent of every site here. Never change it:
 # every passkey made for it would stop working.
 RP_ID = "michaelwarkentin.com"
+# Where the games' Worker (worker/src/paintings.js in mwarkentin/games) deletes
+# the paintings an account has shared, when the account goes.
+PAINTINGS_FORGET = "https://api.games.michaelwarkentin.com/v1/paintings/forget"
 
 # Once a day: codes that have run out, and accounts nobody has opened for a year.
 [triggers]

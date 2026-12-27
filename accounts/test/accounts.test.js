@@ -288,6 +288,87 @@ test('an account nobody opens for a year is deleted, and one in use is not', asy
   assert.equal((await post('sync', {}, { token: used.token })).status, 200);
 });
 
+test('a pass tells another Worker who is asking, once, and nothing more', async () => {
+  const device = phone(GAMES);
+  const { token, account } = await signUp(device);
+  const pass = async (thing = 'paintings', by = token, origin = GAMES) => (await post('passes', { for: thing }, { token: by, origin })).pass;
+  const use = (given, thing = 'paintings', origin = GAMES) => post('passes/use', { pass: given, for: thing }, { origin });
+
+  const first = await pass();
+  const { status, who, ...rest } = await use(first);
+  assert.deepEqual([status, who.length], [200, 43]);
+  assert.ok(!who.includes(account) && !JSON.stringify(rest).includes(account));
+  assert.equal((await use(first)).status, 410); // used
+  // The same account has the same name from any phone, though not for another thing.
+  const other = await signIn(device);
+  assert.equal((await use(await pass('paintings', other.token))).who, who);
+  assert.notEqual((await use(await pass('songs'), 'songs')).who, who);
+  assert.notEqual((await use(await pass('paintings', (await signUp(phone(GAMES))).token))).who, who);
+
+  // One for something else, from another site, too old or made up is no use.
+  assert.equal((await use(await pass('songs'))).status, 410);
+  const tools = await signIn(device, { origin: GAMES }).then(() => { device.origin = ORIGIN; return signIn(device); });
+  assert.equal((await use(await pass('paintings', tools.token, ORIGIN))).status, 410);
+  const late = await pass();
+  time += CEREMONY + 1;
+  for (const given of [late, 'made-up', undefined, 7]) assert.equal((await use(given)).status, 410);
+  // Nor is a pass a way to sign in, or the start of a sign-in a pass.
+  const { ceremony } = await post('sign-in/start', {}, { origin: GAMES });
+  assert.equal((await use(ceremony)).status, 410);
+
+  assert.equal((await post('passes', { for: 'paintings' }, { origin: GAMES })).status, 401);
+  for (const thing of [undefined, '', 'Paintings', 'a b', 'x'.repeat(40)]) assert.equal((await post('passes', { for: thing }, { token, origin: GAMES })).status, 400);
+});
+
+test("an account's paintings go before it does, whichever way it goes", async (t) => {
+  env.PAINTINGS_FORGET = 'https://api.games.example/v1/paintings/forget';
+  let up = 200;
+  const forgot = [];
+  t.mock.method(globalThis, 'fetch', async (url, { method, headers, body }) => {
+    assert.deepEqual([url, method, headers.Origin], [env.PAINTINGS_FORGET, 'POST', GAMES]);
+    // As the games' Worker would, it asks who the pass is for while it's asked.
+    const { status, who } = await post('passes/use', { pass: JSON.parse(body).pass, for: 'paintings' }, { origin: GAMES });
+    assert.equal(status, 200);
+    if (up === 'down') throw new TypeError('no answer');
+    if (up === 200) forgot.push(who);
+    return new Response('{}', { status: up });
+  });
+  const whoIs = async (token) => (await post('passes/use', { pass: (await post('passes', { for: 'paintings' }, { token, origin: GAMES })).pass, for: 'paintings' }, { origin: GAMES })).who;
+
+  // Deleted from tools, though they were shared from games.
+  const device = phone();
+  const made = await signUp(device);
+  device.origin = GAMES;
+  const who = await whoIs((await signIn(device)).token);
+  for (up of [500, 'down']) {
+    assert.equal((await post('forget', { what: 'account' }, { token: made.token })).status, 503);
+    assert.equal(count('accounts'), 1); // so it can be tried again
+  }
+  up = 200;
+  assert.equal((await post('forget', { what: 'site' }, { token: made.token })).status, 200); // tools' things alone
+  assert.deepEqual(forgot, []);
+  const again = await signIn(device);
+  assert.equal((await post('forget', { what: 'site' }, { token: again.token, origin: GAMES })).status, 200);
+  assert.deepEqual(forgot, [who]);
+  assert.equal((await post('forget', { what: 'account' }, { token: (await signIn(device)).token, origin: GAMES })).status, 200);
+  assert.deepEqual([forgot, count('accounts')], [[who, who], 0]);
+
+  // One nobody has opened for a year, too, once its paintings can go.
+  const old = await whoIs((await signUp(phone(GAMES))).token);
+  time += KEPT + 86400000;
+  up = 500;
+  await tidy(env, time);
+  assert.equal(count('accounts'), 1);
+  up = 200;
+  await tidy(env, time);
+  assert.deepEqual([forgot.at(-1), count('accounts'), count('passkeys')], [old, 0, 0]);
+
+  // A games Worker from before there were paintings has none to delete.
+  up = 404;
+  const { token } = await signUp();
+  assert.equal((await post('forget', { what: 'account' }, { token })).status, 200);
+});
+
 test('the account page sees what there is, and nothing in it', async () => {
   const device = phone();
   const tools = await signUp(device);

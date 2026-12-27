@@ -389,7 +389,7 @@ function kept() {
 function deleting() {
   return section('Delete your account',
     asking === 'account'
-      ? confirm('Delete it for good? Your passkeys and recovery code stop working, and everything it keeps for tools and games goes. Each device keeps what’s already on it.',
+      ? confirm('Delete it for good? Your passkeys and recovery code stop working, and everything it keeps for tools and games goes, along with any paintings you’ve shared from Wet Paint while signed in. Each device keeps what’s already on it.',
         button('forget', 'Delete my account', { kind: 'risky' }), button('keep', 'Keep it'))
       : [p('It goes from tools, games and every device you’re signed in on.'), row(button('ask', 'Delete account', { about: 'account', kind: 'risky' }))]);
 }
