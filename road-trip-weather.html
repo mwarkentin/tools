@@ -243,13 +243,12 @@
   .map-side { order: -1; }
   #itinerary { list-style: none; padding: 0; margin-top: 14px; }
   #itinerary li {
-    display: grid; grid-template-columns: 70px 22px 28px minmax(0, 1fr) auto; gap: 0 10px; align-items: center;
-    min-height: 62px; border-radius: 6px;
+    display: grid; grid-template-columns: 66px 20px minmax(0, 1fr); gap: 0 8px; align-items: baseline;
+    border-radius: 6px;
   }
   #itinerary li.hit { background: var(--hit); }
   /* A break is a gap in the road, dotted across. */
-  #itinerary li.pause { min-height: 54px; }
-  #itinerary li.pause time, .pause .place span { color: var(--muted); }
+  #itinerary li.pause time { color: var(--muted); }
   .pause .road { margin-block: 3px; background: radial-gradient(circle, var(--muted) 0 1.6px, transparent 2.1px) center top / 6px 8px repeat-y; }
   .pause:has(.spots) .road { grid-area: 1 / 2 / 3 / 3; }
   .spots { grid-column: 3 / -1; padding-bottom: 14px; line-height: 1.3; }
@@ -259,33 +258,42 @@
   .spots .plain { height: 40px; font-size: 0.95rem; }
   .spots p.note { margin: 0 0 8px; }
   .spots ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
-  #itinerary .spots li { display: block; min-height: 0; }
+  #itinerary .spots li { display: block; }
   .spots li > span { display: block; color: var(--muted); font-size: 0.95rem; }
   .spots .buttons { margin-top: 6px; align-items: center; gap: 6px 14px; }
   .spots a { color: inherit; padding-block: 8px; }
   #itinerary li:has(+ .pause) .road { border-radius: 0 0 11px 11px; }
   #itinerary .pause + li .road { border-radius: 11px 11px 0 0; }
-  #itinerary time { text-align: right; font-weight: 600; font-size: 0.95rem; line-height: 1.2; white-space: nowrap; }
+  #itinerary time { text-align: right; font-weight: 600; font-size: 0.9rem; line-height: 1.2; white-space: nowrap; }
   #itinerary small { display: block; font-weight: 400; font-size: 13px; color: var(--muted); }
-  .road { align-self: stretch; background: linear-gradient(var(--fg), var(--fg)) center / 2px 12px no-repeat, var(--c); }
-  .road.major { background: radial-gradient(circle, var(--bg) 0 5px, var(--fg) 5.5px 8px, transparent 8.5px), var(--c); }
+  /* The mark on the road is level with the time, the place and the temperature: the row's first line. */
+  .road { --line: calc(8px + 0.75rem); align-self: stretch; background: linear-gradient(var(--fg), var(--fg)) center calc(var(--line) - 6px) / 2px 12px no-repeat, var(--c); }
+  .road.major { background: radial-gradient(circle at 50% var(--line), var(--bg) 0 5px, var(--fg) 5.5px 8px, transparent 8.5px), var(--c); }
   #itinerary li:first-child .road { border-radius: 11px 11px 0 0; }
   #itinerary li:last-child .road { border-radius: 0 0 11px 11px; }
   .icon { width: 28px; height: 28px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-  .place { padding-block: 8px; line-height: 1.25; }
-  .place b { font-weight: 600; }
+  .place { padding-block: 8px 12px; color: var(--muted); font-size: 0.95rem; line-height: 1.25rem; }
+  .place .name { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 1rem; line-height: 1.5rem; }
+  .place b { color: var(--fg); font-weight: 600; }
   .place .major { font-weight: 700; font-size: 1.1rem; }
-  .place span { display: block; color: var(--muted); font-size: 0.95rem; }
-  .place .report, .place .warn { color: var(--fg); font-size: 0.875rem; margin-top: 3px; }
-  .place .report::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 2px; background: var(--r, var(--clear)); }
-  .place .report.stale { opacity: 0.6; }
+  .temp { flex: none; color: var(--fg); font-weight: 700; font-size: 1.25rem; }
+  /* Under the name, each line has its mark in the same narrow column. */
+  .place .sky, .place .report, .place .warn { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 0 6px; align-items: baseline; }
+  #itinerary .sky small { float: right; margin-left: 8px; line-height: inherit; } /* so a long forecast has the whole width under it */
+  .place .icon { align-self: start; width: 20px; height: 20px; color: var(--fg); stroke-width: 2.2; }
+  .place .report, .place .warn { margin-top: 3px; color: var(--fg); font-size: 0.875rem; }
+  .place .report::before { content: ""; justify-self: center; width: 10px; height: 10px; border-radius: 2px; background: var(--r); }
+  .place .report i { color: var(--muted); font-style: normal; }
+  .place .report.fine { color: var(--muted); }
+  .place .report.stale { color: var(--fg); opacity: 0.6; }
+  .place .report.stale i { color: inherit; }
   .place .warn { font-weight: 600; }
+  .place .warn span:first-child { justify-self: center; }
   #reports-note b { color: var(--fg); }
   .link { padding: 0; border: 0; background: none; font-size: inherit; text-decoration: underline; }
   #reports-note .missing::before { content: "⚠︎ "; }
   #reports-note:empty, #map-key[hidden] { display: none; }
   #reports-note { margin-top: 8px; }
-  .temp { font-weight: 700; font-size: 1.25rem; line-height: 1.1; text-align: right; }
   .credits .note { font-size: 0.875rem; max-width: 80ch; margin-bottom: 8px; }
   .credits a { color: inherit; }
 
@@ -514,6 +522,7 @@
         <p>Beside your places, ⇅ reverses the trip and + adds a stop before the end. The crosshair starts from where you are.</p>
         <p>Breaks every so often count hours of driving since the start or since a stop with a break, and skip one that would come less than half an hour before such a stop or the end.</p>
         <p>Plan next leg saves this trip, then starts another from where it ends, for the day after you arrive.</p>
+        <p>Between your stops, Along the way names the town nearest the road.</p>
         <p>Drive times ignore traffic.</p>
       </section>
       <section id="help-roads">
@@ -534,7 +543,7 @@
       <section id="help-reports">
         <h3>Road reports</h3>
         <p id="coverage">Road reports cover only Québec, British Columbia, New Brunswick, Ontario and Manitoba so far.</p>
-        <p>This is mostly a weather forecast, and road reports show what's reported now. They're faded more than three hours into the drive, since they'll likely have changed by then.</p>
+        <p>This is mostly a weather forecast, and road reports show what's reported now. The time after each is when it was reported. They're faded more than three hours into the drive, since they'll likely have changed by then.</p>
       </section>
       <section>
         <h3>On the road</h3>
@@ -1563,17 +1572,23 @@ function details(weather) {
     chance >= 20 && `${chance}% chance`,
     ...hazards.slice(1).filter((kind) => kind !== 'wind').map((kind) => KINDS[kind].levels[levels[kind] - 1].toLowerCase()),
     gust >= 45 && `gusts ${speed(gust)}`,
-  ].filter(Boolean).join(', ');
+  ].filter(Boolean).map((part) => (/\d/.test(part) ? unbroken(part) : part)).join(', ');
 }
 
+const unbroken = (text) => text.replace(/\s/g, '\u00a0'); // so that a number stays with its unit
 const shortClock = (time, zone) => clock(time, zone).replace(/\.(?=m|$)/gi, '');
+
+// When something was reported: 4:27 AM, Wed 10:37 PM or, once the weekday could be last week's, Dec 3.
+function reportedAt(time, zone) {
+  if (now() - time > 6 * 86400) return format(time, zone, { month: 'short', day: 'numeric' });
+  return `${day(time, zone) === day(now(), zone) ? '' : `${format(time, zone, { weekday: 'short' })} `}${shortClock(time, zone)}`;
+}
 
 function pauseRow(what, from, seconds, zone, extra = '') {
   return `<li class="pause">
     <time>${escapeHtml(shortClock(from, zone))}</time>
     <div class="road"></div>
-    <svg class="icon" aria-hidden="true"><use href="#cup"/></svg>
-    <div class="place"><b>${what} for ${duration(seconds)}</b><span>Back on the road at ${escapeHtml(shortClock(from + seconds, zone))}</span></div>
+    <div class="place"><p class="name"><b>${what} for ${duration(seconds)}</b></p><p class="sky"><svg class="icon" aria-hidden="true"><use href="#cup"/></svg><span>Back on the road at ${escapeHtml(shortClock(from + seconds, zone))}</span></p></div>
     ${extra}
   </li>`;
 }
@@ -1588,22 +1603,21 @@ function drawItinerary({ points }) {
     const middle = stop > 0 && stop < stops.length - 1;
     const rests = (middle && stops[stop].rest ? pauseRow('Stop', at, stops[stop].rest * 60, zone) : '')
       + pauses.map((pause) => pauseRow('Break', pause.from, breakLength(), zone, spotsNear(pause, zone))).join('');
-    const title = here ? `You, ${name ? `near ${name}` : `${distance(km)} in`}` : name ? `Near ${name}` : `${distance(km)} in`;
+    const title = stop === null ? `<b>${escapeHtml(name ?? `${distance(km)} in`)}</b>${here ? ' (you)' : ''}` : `<b class="major">${escapeHtml(stops[stop].name)}</b>`;
     const found = weather ? reportsAt(point) : { roads: [], warnings: [] };
     const stale = at > (reports?.fetched ?? 0) + REPORT_HOURS * HOUR ? ' stale' : '';
     const reported = found.roads.map(({ level, text, since }) => {
       // Some closures don't say so: Manitoba's are often "Caution on HWY-3A".
-      const verb = level === 3 && !/clos/i.test(text) ? 'Reported closed' : 'Reported';
-      const when = since ? `${verb} ${day(since, zone) === day(now(), zone) ? '' : `${day(since, zone)} `}${shortClock(since, zone)}: ` : now() - reports.fetched > HOUR / 2 ? `${verb} at ${ago(reports.fetched)}: ` : `${verb} now: `;
-      return `<span class="report${stale}" style="--r: var(--${level ? `report${level}` : 'clear'})">${escapeHtml(when + text)}</span>`;
-    }).join('') + found.warnings.map((warning) => `<span class="warn">⚠︎ ${escapeHtml(warning)}</span>`).join('');
+      const condition = level === 3 && !/clos/i.test(text) ? `Closed: ${text}` : text;
+      const when = since ? reportedAt(since, zone) : now() - reports.fetched > HOUR / 2 ? reportedAt(reports.fetched, zone) : 'now';
+      return `<p class="report${level ? '' : ' fine'}${stale}" style="--r: var(--${level ? `report${level}` : 'clear'})"><span>${escapeHtml(condition)}<i>\u00a0· ${escapeHtml(unbroken(when))}</i></span></p>`;
+    }).join('') + found.warnings.map((warning) => `<p class="warn"><span>⚠︎</span> <span>${escapeHtml(warning)}</span></p>`).join('');
+    const feels = weather && Math.abs(weather.feelsLike - weather.temperature) >= 3 ? `<small>feels ${degrees(weather.feelsLike)}</small>` : '';
     return `<li data-index="${i}" style="--c: ${colour(weather)}">
       <time>${escapeHtml(shortClock(at, zone))}${notes.length ? `<small>${escapeHtml(notes.join(' '))}</small>` : ''}</time>
       <div class="road${stop === null && !here ? '' : ' major'}"></div>
-      <svg class="icon" aria-hidden="true">${weather ? `<use href="#${iconFor(weather)}"/>` : ''}</svg>
-      <div class="place">${stop === null ? `<b>${escapeHtml(title)}</b>` : `<b class="major">${escapeHtml(stops[stop].name)}</b>`}
-        ${weather ? `<span>${escapeHtml(details(weather))}</span>` : ''}${reported}</div>
-      <div class="temp">${weather ? degrees(weather.temperature) : ''}${weather && Math.abs(weather.feelsLike - weather.temperature) >= 3 ? `<small>feels ${degrees(weather.feelsLike)}</small>` : ''}</div>
+      <div class="place"><p class="name"><span>${title}</span>${weather ? `<span class="temp">${degrees(weather.temperature)}</span>` : ''}</p>
+        ${weather ? `<p class="sky"><svg class="icon" aria-hidden="true"><use href="#${iconFor(weather)}"/></svg><span>${feels}${escapeHtml(details(weather))}</span></p>` : ''}${reported}</div>
     </li>${rests}`;
   }).join('');
 }
