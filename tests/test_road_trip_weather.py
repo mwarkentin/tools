@@ -607,7 +607,7 @@ def test_shows_road_reports_along_the_route(page: Page, site_url, requests):
     page.goto(site_url + trip(TORONTO, MONTREAL))
 
     last = page.locator("#itinerary li[data-index]").last
-    expect(last.locator(".report")).to_have_text("Reported 8:30 AM: Snow covered, reduced visibility")
+    expect(last.locator(".report")).to_have_text("Snow covered, reduced visibility · 8:30 AM")
     expect(page.locator("#itinerary")).not_to_contain_text("Ice covered")
     expect(page.locator("#itinerary li[data-index]").first.locator(".report")).to_have_count(0)
     expect(page.locator("#reports-note")).to_be_empty()
@@ -617,6 +617,47 @@ def test_shows_road_reports_along_the_route(page: Page, site_url, requests):
     page.fill("#depart", "2026-12-21T09:00")
     page.dispatch_event("#depart", "change")
     expect(last.locator(".report")).to_have_class(re.compile(r"\bstale\b"))
+
+
+def test_the_timeline_lines_up_on_a_phone(page: Page, site_url, requests):
+    fake(page, "ws.mapserver.transports.gouv.qc.ca", lambda url: {"type": "FeatureCollection", "features": [
+        quebec_road(along(TORONTO, KINGSTON, 0, 60), "Bare and dry"),
+        quebec_road(along(KINGSTON, MONTREAL, 0, 60), "Partly snow covered"),
+    ]})
+    page.set_viewport_size({"width": 375, "height": 740})
+    long_name = "Saint-Louis-du-Ha! Ha! et Notre-Dame-du-Portage"
+    page.goto(site_url + trip(TORONTO, KINGSTON.replace("Kingston", long_name), MONTREAL))
+    expect(page.locator("#itinerary .report").first).to_have_text("Bare and dry · 8:30 AM")
+    expect(page.locator("#itinerary")).not_to_contain_text(re.compile(r"\bNear\b|Reported"))
+
+    rows = page.locator("#itinerary li[data-index]").evaluate_all("""rows => rows.map((row) => {
+      const lines = (selector) => {
+        const range = document.createRange();
+        range.selectNodeContents(row.querySelector(selector));
+        return [...range.getClientRects()].map(({ top, bottom, right }) => ({ top, bottom, right }));
+      };
+      return { time: lines('time')[0], name: lines('.name b')[0], temp: lines('.temp')[0], feels: lines('.sky small')[0], report: row.querySelector('.report').offsetHeight,
+        sizes: ['.name b', '.temp'].map((part) => getComputedStyle(row.querySelector(part)).fontSize) };
+    })""")
+    assert len(rows) > 6
+    for row in rows:
+        middle = [(row[part]["top"] + row[part]["bottom"]) / 2 for part in ("time", "name", "temp")]
+        assert max(middle) - min(middle) < 4  # one line, whatever the size of its text
+        assert row["temp"]["bottom"] <= row["feels"]["top"] + 4 and abs(row["feels"]["right"] - 359) < 1.5
+        assert row["sizes"][0] == row["sizes"][1]
+        assert row["report"] <= 20  # the road's condition and when it was reported, on one line
+        assert abs(row["temp"]["right"] - 359) < 1.5  # a long name doesn't push it off the edge
+    assert page.evaluate("document.documentElement.scrollWidth") == 375
+
+
+def test_says_which_day_an_older_report_is_from(page: Page, site_url, requests):
+    fake(page, "ws.mapserver.transports.gouv.qc.ca", lambda url: {"type": "FeatureCollection", "features": [
+        quebec_road(along(TORONTO, MONTREAL, 0, 20), "Partly snow covered", since="2026-12-19T22:37:00"),
+        quebec_road(along(TORONTO, MONTREAL, 40, 60), "Bare and wet", since="2026-12-01T08:30:00"),
+    ]})
+    page.goto(site_url + trip(TORONTO, MONTREAL))
+    expect(page.locator("#itinerary .report").first).to_have_text("Partly snow covered · Sat 10:37 PM")
+    expect(page.locator("#itinerary .report").last).to_have_text("Bare and wet · Dec 1")
 
 
 def test_shows_warnings_where_and_when_the_drive_meets_them(page: Page, site_url, requests):
@@ -650,7 +691,7 @@ def test_says_when_a_road_is_reported_closed(page: Page, site_url, requests):
     page.goto(site_url + trip(vancouver, hope))
 
     expect(page.locator("#reports-note")).to_contain_text("Reported closed: Highway 1 closed between Agassiz and Hope for a vehicle incident.")
-    expect(page.locator("#itinerary .report")).to_have_text(["Reported 8:30 AM: Highway 1 closed between Agassiz and Hope for a vehicle incident"])
+    expect(page.locator("#itinerary .report")).to_have_text(["Highway 1 closed between Agassiz and Hope for a vehicle incident · 8:30 AM"])
     assert "status=ACTIVE" in bc[0]
 
 
@@ -711,7 +752,7 @@ def test_shows_511_reports_from_the_worker(page: Page, site_url, requests):
     expect(coverage).to_be_in_viewport()
     expect(coverage.get_by_role("link", name="Ontario 511")).to_have_attribute("href", "https://511on.ca")
     page.keyboard.press("Escape")
-    expect(page.locator("#itinerary .report")).to_have_text(["Reported 8:30 AM: Highway 401 eastbound closed at Kingston"])
+    expect(page.locator("#itinerary .report")).to_have_text(["Highway 401 eastbound closed at Kingston · 8:30 AM"])
     assert asked == [f"{WORKER}/reports?bbox=-79.449,43.656,-73.538,45.559"]
 
 
@@ -724,7 +765,7 @@ def test_a_closure_says_so_even_when_its_text_does_not(page: Page, site_url, req
     }
     fake(page, "roads.test", lambda url: worker_reply([closure], covered=[ONTARIO]))
     page.goto(site_url + with_worker(trip(TORONTO, MONTREAL)))
-    expect(page.locator("#itinerary .report")).to_have_text(["Reported closed 8:30 AM: Caution on HWY-3A Both Directions Near Cypress Creek"])
+    expect(page.locator("#itinerary .report")).to_have_text(["Closed: Caution on HWY-3A Both Directions Near Cypress Creek · 8:30 AM"])
 
 
 def test_says_which_511_sites_could_not_be_had(page: Page, site_url, requests):
@@ -1294,7 +1335,7 @@ def test_shows_what_is_left_from_where_you_are(page: Page, site_url, requests, a
     expect(page.locator("#facts")).to_contain_text("Arrive 12:30 PM To go 180 km, 2 h")
     expect(page.locator(ROAD_NOTE)).to_contain_text("You left Sun, Dec 20 at 9:00 AM. Going by where you were at 10:30 AM.")
     first, second = page.locator("#itinerary li").nth(0), page.locator("#itinerary li").nth(1)
-    expect(first).to_contain_text("You, near ")
+    expect(first.locator(".name")).to_contain_text(re.compile(r"\w \(you\)"))
     expect(first.locator("time")).to_have_text("10:30 AM")
     expect(second.locator("time")).to_have_text("10:45 AM")
     expect(page.locator("#itinerary li")).to_have_count(9)
