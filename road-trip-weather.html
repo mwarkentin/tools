@@ -275,8 +275,9 @@
   .place { padding-block: 8px 12px; color: var(--muted); font-size: 0.95rem; line-height: 1.25rem; }
   .place .name { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 1rem; line-height: 1.5rem; }
   .place b { color: var(--fg); font-weight: 600; }
-  .place .major { font-weight: 700; font-size: 1.1rem; }
-  .temp { flex: none; color: var(--fg); font-weight: 700; font-size: 1.25rem; }
+  .place .major { font-weight: 700; }
+  .place .major, .name:has(.major) .temp { font-size: 1.1rem; }
+  .temp { flex: none; color: var(--fg); font-weight: 700; } /* the same size as the place */
   /* Under the name, each line has its mark in the same narrow column. */
   .place .sky, .place .report, .place .warn { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 0 6px; align-items: baseline; }
   #itinerary .sky small { float: right; margin-left: 8px; line-height: inherit; } /* so a long forecast has the whole width under it */

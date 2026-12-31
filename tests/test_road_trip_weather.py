@@ -636,13 +636,15 @@ def test_the_timeline_lines_up_on_a_phone(page: Page, site_url, requests):
         range.selectNodeContents(row.querySelector(selector));
         return [...range.getClientRects()].map(({ top, bottom, right }) => ({ top, bottom, right }));
       };
-      return { time: lines('time')[0], name: lines('.name b')[0], temp: lines('.temp')[0], feels: lines('.sky small')[0], report: row.querySelector('.report').offsetHeight };
+      return { time: lines('time')[0], name: lines('.name b')[0], temp: lines('.temp')[0], feels: lines('.sky small')[0], report: row.querySelector('.report').offsetHeight,
+        sizes: ['.name b', '.temp'].map((part) => getComputedStyle(row.querySelector(part)).fontSize) };
     })""")
     assert len(rows) > 6
     for row in rows:
         middle = [(row[part]["top"] + row[part]["bottom"]) / 2 for part in ("time", "name", "temp")]
         assert max(middle) - min(middle) < 4  # one line, whatever the size of its text
         assert row["temp"]["bottom"] <= row["feels"]["top"] + 4 and abs(row["feels"]["right"] - 359) < 1.5
+        assert row["sizes"][0] == row["sizes"][1]
         assert row["report"] <= 20  # the road's condition and when it was reported, on one line
         assert abs(row["temp"]["right"] - 359) < 1.5  # a long name doesn't push it off the edge
     assert page.evaluate("document.documentElement.scrollWidth") == 375
